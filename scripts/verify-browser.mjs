@@ -244,6 +244,45 @@ try {
         return { looseBytes, looseMs, zipBytes: (await readFile(zip)).length, zipMs };
       });
     }
+    if (!['02', '03', '04'].includes(process.env.ANNOTOAI_STAGE)) {
+      await check('edit text, move, delete, undo, redo, mutually exclusive panels and badge', async () => {
+        await page.evaluate(() => scrollTo(0, 0));
+        await button('设置').click();
+        await button('本页标注列表').click();
+        await host.getByRole('region', { name: '本页标注列表' }).waitFor();
+        assert.equal(await host.getByRole('region', { name: '设置' }).count(), 0);
+        await page.mouse.click(580, 360);
+        await host.getByRole('region', { name: '本页标注列表' }).waitFor({ state: 'detached' });
+        await button('文字').click();
+        await page.mouse.click(310, 390);
+        await note('Before edit');
+        await button('选择').click();
+        await page.mouse.dblclick(330, 390);
+        await note('Edited note');
+        await page.mouse.move(330, 390);
+        await page.mouse.down();
+        await page.mouse.move(375, 450, { steps: 6 });
+        await page.mouse.up();
+        await page.mouse.dblclick(375, 450);
+        assert.equal(await host.getByRole('textbox').inputValue(), 'Edited note');
+        await button('取消').click();
+        await page.keyboard.press('Delete');
+        await button('本页标注列表').click();
+        await host.getByText('本页还没有标注。').waitFor();
+        await button('撤销').click();
+        await host.getByText('Edited note', { exact: false }).first().waitFor();
+        await button('重做').click();
+        await host.getByText('本页还没有标注。').waitFor();
+        await button('撤销').click();
+        const text = await worker.evaluate(async url => {
+          const [tab] = await chrome.tabs.query({ url });
+          return await chrome.action.getBadgeText({ tabId: tab.id });
+        }, page.url());
+        assert.equal(text, '1');
+        await page.keyboard.press('Escape');
+        await host.getByRole('region', { name: '本页标注列表' }).waitFor({ state: 'detached' });
+      });
+    }
     await check('long document uses viewport bitmap and document coordinates', async () => {
       await page.goto(origin + '/long');
       await inject();

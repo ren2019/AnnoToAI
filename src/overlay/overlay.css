@@ -56,3 +56,18 @@
 @media (max-width: 900px) {
   .toolbar .action-text { display: none; }
 }
+.panel-heading, .annotation-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.annotation-row button:first-child {
+  flex: 1;
+  justify-content: start;
+  min-width: 0;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.panel label { display: flex; gap: 6px; align-items: center; }

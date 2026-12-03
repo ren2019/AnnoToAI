@@ -1,9 +1,10 @@
 import magpie from '@magpie-ui/react/styles.css?inline';
 import { createRoot } from 'react-dom/client';
 import { App, type Tool } from './App';
-import { makeCanvas, hit } from './canvas';
+import { boundsOf, makeCanvas, hit } from './canvas';
 import layout from './overlay.css?inline';
-import { type Annotation, type Note, type Point, type Rect, type Shape } from '../shared/annotations';
+import { isNote, moved, newId, type Annotation, type Note, type Point, type Rect } from '../shared/annotations';
+import { History } from '../shared/history';
 import { bundleFiles } from '../shared/download';
 import { defaults, readSettings, type Settings } from '../shared/settings';
 import { environment } from '../shared/env';
@@ -38,7 +39,9 @@ function toggle() {
   let tool: Tool = 'select';
   let selected: string | undefined;
   let editing: Note | null = null;
-  let drag: Shape | undefined;
+  let drag: Annotation | undefined;
+  let moving: { item: Annotation; from: Point } | undefined;
+  let history = new History();
   let hover: Rect | undefined;
   let hovered: Element | null = null;
   let pendingHover: Point | undefined;
@@ -47,12 +50,13 @@ function toggle() {
   let status = '';
   let capturing = false;
   let settings = defaults;
-  let settingsOpen = false;
+  let panel: 'settings' | 'list' | null = null;
 
   function refresh() {
-    root.render(<App tool={tool} choose={choose} editing={editing?.type ?? null} finishNote={finishNote} exit={exit}
+    root.render(<App tool={tool} choose={choose} editing={editing} finishNote={finishNote} exit={exit}
       copy={copy} busy={busy} status={status} save={save} settings={settings} setFormat={setFormat}
-      settingsOpen={settingsOpen} toggleSettings={toggleSettings} />);
+      panel={panel} togglePanel={togglePanel} items={items} canUndo={history.canUndo} canRedo={history.canRedo}
+      undo={() => replay('undo')} redo={() => replay('redo')} locate={focusItem} remove={remove} clear={() => commit([])} />);
   }
 
   function paint() {
@@ -133,13 +137,14 @@ function toggle() {
     void chrome.storage.local.set({ settings }).catch(error => { status = String(error); refresh(); });
   }
 
-  function toggleSettings() {
-    settingsOpen = !settingsOpen;
+  function togglePanel(name: typeof panel) {
+    panel = panel === name ? null : name;
+    editing = null;
     refresh();
   }
 
   function choose(next: Tool) {
-    settingsOpen = false;
+    panel = null;
     tool = next;
     selected = undefined;
     editing = null;
@@ -153,7 +158,10 @@ function toggle() {
 
   function finishNote(value: string | null) {
     if (editing && value !== null && (editing.type !== 'text' || value.trim())) {
-      items = [...items, { ...editing, note: value.trim() }];
+      const note = { ...editing, note: value.trim() };
+      const existing = items.find(item => item.id === note.id);
+      if (!existing) commit([...items, note]);
+      else if ('note' in existing && existing.note !== note.note) commit(items.map(item => item.id === note.id ? note : item));
     }
     editing = null;
     refresh();
@@ -166,11 +174,45 @@ function toggle() {
     root.unmount();
     host.remove();
     close = undefined;
+    badge(false);
   }
 
-  function deleteSelected() {
-    items = items.filter(item => item.id !== selected);
-    selected = undefined;
+  function badge(active = true) {
+    void send({ type: 'badge', active, count: items.length }).catch(() => {
+      if (!signal.aborted && !chrome.runtime?.id) {
+        status = '扩展已更新，请刷新此页后重新开启标注';
+        refresh();
+      }
+    });
+  }
+
+  function replace(next: Annotation[]) {
+    items = next;
+    if (!items.some(item => item.id === selected)) selected = undefined;
+    badge();
+    refresh();
+    paint();
+  }
+
+  function commit(next: Annotation[]) {
+    history.push(items);
+    replace(next);
+  }
+
+  function replay(direction: 'undo' | 'redo') {
+    const next = history[direction](items);
+    if (next) replace(next);
+  }
+
+  function remove(id: string) {
+    commit(items.filter(item => item.id !== id));
+  }
+
+  function focusItem(item: Annotation) {
+    const rect = boundsOf(item);
+    choose('select');
+    selected = item.id;
+    scrollTo({ left: Math.max(0, rect.x + rect.w / 2 - innerWidth / 2), top: Math.max(0, rect.y + rect.h / 2 - innerHeight / 2) });
     paint();
   }
 
@@ -179,29 +221,42 @@ function toggle() {
   const canvas = surface.canvas;
   canvas.addEventListener('pointerdown', event => {
     if (event.button !== 0 || editing || busy) return;
-    if (settingsOpen) {
-      settingsOpen = false;
+    if (!chrome.runtime?.id) {
+      status = '扩展已更新，请刷新此页后重新开启标注';
+      refresh();
+      return;
+    }
+    if (panel) {
+      panel = null;
       refresh();
       return;
     }
     event.preventDefault();
     const point = documentPoint(event);
     if (tool === 'rect' || tool === 'arrow') {
-      drag = { id: crypto.randomUUID(), type: tool, from: point, to: point };
+      drag = { id: newId(), type: tool, from: point, to: point };
       canvas.setPointerCapture(event.pointerId);
     } else if (tool === 'select') {
-      selected = hit(surface.ctx, items, point)?.id;
+      const item = hit(surface.ctx, items, point);
+      selected = item?.id;
+      if (item) {
+        moving = { item, from: point };
+        canvas.setPointerCapture(event.pointerId);
+      }
     } else {
       const element = event.altKey ? null : elementAt(canvas, clientPoint(event));
       const rect = pickRect(element);
-      editing = { id: crypto.randomUUID(), type: tool, at: point, target: element && rect ? anchor(element, rect) : null, note: '' };
+      editing = { id: newId(), type: tool, at: point, target: element && rect ? anchor(element, rect) : null, note: '' };
       hover = undefined;
       refresh();
     }
     paint();
   }, { signal });
   canvas.addEventListener('pointermove', event => {
-    if (drag) drag = { ...drag, to: documentPoint(event) };
+    if (moving) {
+      const point = documentPoint(event);
+      drag = moved(moving.item, { x: point.x - moving.from.x, y: point.y - moving.from.y });
+    } else if (drag?.type === 'rect' || drag?.type === 'arrow') drag = { ...drag, to: documentPoint(event) };
     else if (tool === 'callout' && !editing && !event.altKey) pendingHover = clientPoint(event);
     else return;
     paint();
@@ -212,24 +267,43 @@ function toggle() {
     paint();
   }, { signal });
   canvas.addEventListener('pointerup', event => {
-    if (!drag) return;
     const to = documentPoint(event);
-    if (Math.hypot(to.x - drag.from.x, to.y - drag.from.y) >= 3) items = [...items, { ...drag, to }];
-    drag = undefined;
+    if (moving) {
+      const { item, from } = moving;
+      if (Math.hypot(to.x - from.x, to.y - from.y) >= 3) {
+        commit(items.map(candidate => candidate.id === item.id ? moved(item, { x: to.x - from.x, y: to.y - from.y }) : candidate));
+      }
+    } else if ((drag?.type === 'rect' || drag?.type === 'arrow') && Math.hypot(to.x - drag.from.x, to.y - drag.from.y) >= 3) {
+      commit([...items, { ...drag, to }]);
+    }
+    drag = moving = undefined;
     paint();
   }, { signal });
-  canvas.addEventListener('pointercancel', () => { drag = undefined; paint(); }, { signal });
+  canvas.addEventListener('pointercancel', () => { drag = moving = undefined; paint(); }, { signal });
+  canvas.addEventListener('dblclick', event => {
+    if (tool !== 'select' || editing || busy) return;
+    const item = hit(surface.ctx, items, { x: event.clientX + scrollX, y: event.clientY + scrollY });
+    if (item && isNote(item)) {
+      editing = item;
+      refresh();
+    }
+  }, { signal });
   window.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
       event.preventDefault();
       if (editing) finishNote(null);
-      else if (settingsOpen) toggleSettings();
+      else if (panel) togglePanel(null);
       else if (selected) { selected = undefined; paint(); }
       else if (tool !== 'select') choose('select');
       else exit();
-    } else if ((event.key === 'Delete' || event.key === 'Backspace') && selected && !editing) {
-      event.preventDefault();
-      deleteSelected();
+    } else if (!editing && !busy && !(event.composedPath()[0] instanceof HTMLInputElement)) {
+      if ((event.key === 'Delete' || event.key === 'Backspace') && selected) {
+        event.preventDefault();
+        remove(selected);
+      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        replay(event.shiftKey ? 'redo' : 'undo');
+      }
     }
   }, { signal, capture: true });
   window.addEventListener('resize', () => { surface.resize(); paint(); }, { signal });
@@ -243,6 +317,7 @@ function toggle() {
   observer.observe(document.documentElement);
   signal.addEventListener('abort', () => observer.disconnect(), { once: true });
   close = exit;
+  badge();
   void chrome.storage.local.get('settings').then(({ settings: value }) => {
     settings = readSettings(value);
     if (!signal.aborted) refresh();

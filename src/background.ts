@@ -73,6 +73,14 @@ function respondTo<T>(task: Promise<T>, respond: (reply: Reply<T>) => void) {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.frameId !== 0 || !supported(sender.url)) return;
   if (message?.type === 'capture') respondTo(capture(sender), respond);
+  else if (message?.type === 'badge' && sender.tab?.id !== undefined && typeof message.count === 'number') {
+    const tabId = sender.tab.id;
+    const text = message.active ? String(message.count) : '';
+    respondTo(Promise.all([
+      chrome.action.setBadgeText({ tabId, text }),
+      chrome.action.setBadgeBackgroundColor({ tabId, color: '#a51f32' }),
+    ]), respond);
+  }
   else if (isSaveRequest(message)) respondTo(downloadFiles(message), respond);
   else return;
   return true;

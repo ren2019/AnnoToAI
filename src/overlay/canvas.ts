@@ -1,4 +1,4 @@
-import { bounds, contains, isNote, marker, numbered, type Annotation, type Point, type Rect, type Shape } from '../shared/annotations';
+import { bounds, contains, isNote, marker, numbered, shift, type Annotation, type Point, type Rect } from '../shared/annotations';
 
 export const color = '#e8404a';
 const pixelLimit = 100_000_000;
@@ -51,16 +51,17 @@ export function label(ctx: CanvasRenderingContext2D, at: Point, text: string) {
   ctx.restore();
 }
 
-function noteAt(item: Extract<Annotation, { at: Point }>): Point {
+export function noteAt(item: Extract<Annotation, { at: Point }>): Point {
   if (item.type === 'callout' && item.target) {
     const { x, y } = item.target.rect;
-    return { x, y: y - 13 < scrollY ? y + 13 : y - 13 };
+    return shift({ x, y: y - 13 < scrollY ? y + 13 : y - 13 }, item.offset ?? { x: 0, y: 0 });
   }
   return item.at;
 }
 
-function boundsOf(item: Annotation): Rect {
-  return isNote(item) ? item.target?.rect ?? { ...item.at, w: 0, h: 0 } : bounds(item.from, item.to);
+export function boundsOf(item: Annotation): Rect {
+  if (isNote(item)) return item.type === 'callout' && item.target ? item.target.rect : { ...item.at, w: 0, h: 0 };
+  return bounds(item.from, item.to);
 }
 
 export function hit(ctx: CanvasRenderingContext2D, items: Annotation[], point: Point) {
@@ -68,7 +69,7 @@ export function hit(ctx: CanvasRenderingContext2D, items: Annotation[], point: P
   return items.findLast(item => {
     if (isNote(item)) {
       const at = noteAt(item);
-      const text = [marker(numbers.get(item.id) ?? 1), item.note].filter(Boolean).join(' ');
+      const text = item.type === 'text' ? item.note : [marker(numbers.get(item.id) ?? 1), item.note].filter(Boolean).join(' ');
       if (contains({ x: at.x, y: at.y - 12, w: labelWidth(ctx, text), h: 24 }, point, 3)) return true;
     }
     return contains(boundsOf(item), point, 7);
@@ -101,7 +102,7 @@ export function makeCanvas(shadow: ShadowRoot) {
     canvas.dataset.mode = mode;
   }
 
-  function paint(items: Annotation[], preview?: Shape, hover?: Rect, selected?: string) {
+  function paint(items: Annotation[], preview?: Annotation, hover?: Rect, selected?: string) {
     ctx.resetTransform();
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(canvas.width / size.width, 0, 0, canvas.height / size.height, 0, 0);
@@ -110,7 +111,10 @@ export function makeCanvas(shadow: ShadowRoot) {
     ctx.lineWidth = 2;
     ctx.lineJoin = 'round';
     const numbers = new Map(numbered(items).map(item => [item.id, item.n]));
-    for (const item of preview ? [...items, preview] : items) {
+    const ink = preview ? (items.some(item => item.id === preview.id)
+      ? items.map(item => item.id === preview.id ? preview : item)
+      : [...items, preview]) : items;
+    for (const item of ink) {
       if (isNote(item)) {
         if (item.type === 'callout' && item.target) outline(ctx, item.target.rect);
         const n = numbers.get(item.id) ?? 1;
