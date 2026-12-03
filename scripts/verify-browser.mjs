@@ -12,9 +12,9 @@ import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { recordPage } from './browser-video.mjs';
 
-const out = process.env.ANNOTOAI_EVIDENCE
-  ? resolve(process.env.ANNOTOAI_EVIDENCE)
-  : await mkdtemp(resolve(tmpdir(), 'annotoai-browser-'));
+const evidenceRoot = process.env.ANNOTOAI_EVIDENCE ? resolve(process.env.ANNOTOAI_EVIDENCE) : tmpdir();
+await mkdir(evidenceRoot, { recursive: true });
+const out = await mkdtemp(resolve(evidenceRoot, 'annotoai-browser-'));
 const profile = await mkdtemp(resolve(tmpdir(), 'annotoai-profile-'));
 const downloads = resolve(out, 'downloads');
 await mkdir(downloads, { recursive: true });
@@ -744,18 +744,12 @@ try {
         assert.ok(warnings.some(item => /downloads|下载/i.test(item)), JSON.stringify(warnings));
         return warnings;
       });
-      await check('active session leaves Chrome and Web Store surfaces without an overlay', async () => {
+      await check('active session leaves Chromium internal pages without an overlay', async () => {
         await page.goto(origin + '/restrictions');
         await inject();
         await host.getByRole('toolbar').waitFor();
         await page.goto('chrome://version');
         assert.equal(await host.count(), 0);
-        const store = 'https://chromewebstore.google.com/';
-        await page.route(store + '**', route =>
-          route.fulfill({ contentType: 'text/html', body: '<title>Web Store restricted origin fixture</title>' }));
-        await page.goto(store, { waitUntil: 'domcontentloaded' });
-        assert.equal(await host.count(), 0);
-        await page.unroute(store + '**');
         assert.deepEqual(errors, []);
         await page.goto(origin + '/restrictions');
         await button('退出标注').click();
@@ -919,6 +913,17 @@ try {
       assert.deepEqual(errors, []);
     });
   }
+  if (process.env.ANNOTOAI_LIVE_WEB_STORE === '1') {
+    await check('live Chrome Web Store stays without an overlay', async () => {
+      const url = 'https://chromewebstore.google.com/';
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 15000 });
+      assert.ok(page.url().startsWith(url));
+      assert.equal(await host.count(), 0);
+      assert.deepEqual(errors, []);
+      return { url: page.url(), title: await page.title() };
+    });
+  }
+
 } catch (error) {
   console.error(chromeErrors);
   throw error;

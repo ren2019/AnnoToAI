@@ -20,7 +20,7 @@ AnnoToAI 是 Chromium 本地测试扩展。它把网页上的矩形、箭头、�
 
 ## 构建与验证
 
-使用 Node `24.12.0` 和 pnpm `10.31.0`。构建从仓库中的固定 Magpie tarball 安装依赖，构建命令检查注入脚本的 gzip 体积。
+使用 Node `24.12.0` 和 pnpm `10.31.0`。浏览器脚本使用 OpenSSL 和 unzip。构建从仓库中的固定 Magpie tarball 安装依赖，构建命令检查注入脚本的 gzip 体积。
 
 ```sh
 corepack pnpm install --frozen-lockfile
