@@ -1,0 +1,144 @@
+import { bounds, contains, isNote, marker, numbered, type Annotation, type Point, type Rect, type Shape } from '../shared/annotations';
+
+export const color = '#e8404a';
+const pixelLimit = 100_000_000;
+
+export function canvasMode(width: number, height: number, dpr: number) {
+  return height > 20000 || width > 20000 || width * height * dpr ** 2 * 4 > pixelLimit ? 'viewport' : 'document';
+}
+
+export function documentSize() {
+  const root = document.documentElement;
+  return { width: Math.max(root.scrollWidth, innerWidth), height: Math.max(root.scrollHeight, innerHeight) };
+}
+
+function line(ctx: CanvasRenderingContext2D, from: Point, to: Point) {
+  ctx.beginPath();
+  ctx.moveTo(from.x, from.y);
+  ctx.lineTo(to.x, to.y);
+  ctx.stroke();
+}
+
+export function arrow(ctx: CanvasRenderingContext2D, from: Point, to: Point, head = 10) {
+  line(ctx, from, to);
+  const angle = Math.atan2(to.y - from.y, to.x - from.x);
+  for (const offset of [-0.5, 0.5]) {
+    line(ctx, to, { x: to.x - head * Math.cos(angle + offset), y: to.y - head * Math.sin(angle + offset) });
+  }
+}
+
+export function outline(ctx: CanvasRenderingContext2D, r: Rect) {
+  ctx.strokeRect(r.x, r.y, r.w, r.h);
+}
+
+const labelFont = '600 14px system-ui';
+
+function labelWidth(ctx: CanvasRenderingContext2D, text: string) {
+  ctx.font = labelFont;
+  return Math.min(320, Math.ceil(ctx.measureText(text).width) + 14);
+}
+
+export function label(ctx: CanvasRenderingContext2D, at: Point, text: string) {
+  ctx.save();
+  const w = labelWidth(ctx, text);
+  ctx.fillStyle = '#a51f32';
+  ctx.beginPath();
+  ctx.roundRect(at.x, at.y - 12, w, 24, 5);
+  ctx.fill();
+  ctx.fillStyle = 'white';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, at.x + 7, at.y, w - 14);
+  ctx.restore();
+}
+
+function noteAt(item: Extract<Annotation, { at: Point }>): Point {
+  if (item.type === 'callout' && item.target) {
+    const { x, y } = item.target.rect;
+    return { x, y: y - 13 < scrollY ? y + 13 : y - 13 };
+  }
+  return item.at;
+}
+
+function boundsOf(item: Annotation): Rect {
+  return isNote(item) ? item.target?.rect ?? { ...item.at, w: 0, h: 0 } : bounds(item.from, item.to);
+}
+
+export function hit(ctx: CanvasRenderingContext2D, items: Annotation[], point: Point) {
+  const numbers = new Map(numbered(items).map(item => [item.id, item.n]));
+  return items.findLast(item => {
+    if (isNote(item)) {
+      const at = noteAt(item);
+      const text = [marker(numbers.get(item.id) ?? 1), item.note].filter(Boolean).join(' ');
+      if (contains({ x: at.x, y: at.y - 12, w: labelWidth(ctx, text), h: 24 }, point, 3)) return true;
+    }
+    return contains(boundsOf(item), point, 7);
+  });
+}
+
+export function makeCanvas(shadow: ShadowRoot) {
+  const canvas = document.createElement('canvas');
+  canvas.className = 'ink';
+  shadow.append(canvas);
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('无法创建标注画布');
+  const ctx = context;
+  let mode: 'viewport' | 'document' = 'document';
+  let size = { width: innerWidth, height: innerHeight };
+  let ratio = 1;
+
+  function resize() {
+    canvas.style.width = '0px';
+    canvas.style.height = '0px';
+    const document = documentSize();
+    mode = canvasMode(document.width, document.height, devicePixelRatio);
+    size = mode === 'viewport' ? { width: innerWidth, height: innerHeight } : document;
+    ratio = Math.min(devicePixelRatio, Math.sqrt(pixelLimit / (size.width * size.height * 4)));
+    canvas.style.position = mode === 'viewport' ? 'fixed' : 'absolute';
+    canvas.style.width = `${size.width}px`;
+    canvas.style.height = `${size.height}px`;
+    canvas.width = Math.max(1, Math.floor(size.width * ratio));
+    canvas.height = Math.max(1, Math.floor(size.height * ratio));
+    canvas.dataset.mode = mode;
+  }
+
+  function paint(items: Annotation[], preview?: Shape, hover?: Rect, selected?: string) {
+    ctx.resetTransform();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(canvas.width / size.width, 0, 0, canvas.height / size.height, 0, 0);
+    if (mode === 'viewport') ctx.translate(-scrollX, -scrollY);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    const numbers = new Map(numbered(items).map(item => [item.id, item.n]));
+    for (const item of preview ? [...items, preview] : items) {
+      if (isNote(item)) {
+        if (item.type === 'callout' && item.target) outline(ctx, item.target.rect);
+        const n = numbers.get(item.id) ?? 1;
+        label(ctx, noteAt(item), item.type === 'text' ? item.note : [marker(n), item.note].filter(Boolean).join(' '));
+      } else if (item.type === 'rect') {
+        outline(ctx, bounds(item.from, item.to));
+      } else {
+        arrow(ctx, item.from, item.to);
+      }
+      if (item.id === selected) {
+        const r = boundsOf(item);
+        ctx.save();
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = '#fff';
+        outline(ctx, { x: r.x - 4, y: r.y - 4, w: r.w + 8, h: r.h + 8 });
+        ctx.strokeStyle = color;
+        ctx.lineDashOffset = 4;
+        outline(ctx, { x: r.x - 4, y: r.y - 4, w: r.w + 8, h: r.h + 8 });
+        ctx.restore();
+      }
+    }
+    if (hover) {
+      ctx.fillStyle = 'rgb(232 64 74 / 13%)';
+      ctx.fillRect(hover.x, hover.y, hover.w, hover.h);
+      outline(ctx, hover);
+    }
+  }
+
+  resize();
+  return { canvas, ctx, resize, paint, get mode() { return mode; } };
+}
