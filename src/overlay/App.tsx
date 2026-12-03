@@ -1,7 +1,8 @@
-import { Badge, Button, Input, RadioGroup, RadioGroupItem, Separator } from '@magpie-ui/react';
+import { Badge, Button, Checkbox, Input, NativeSelect, RadioGroup, RadioGroupItem, Separator } from '@magpie-ui/react';
 import { ArrowLeftRight, ArrowUpRight, Copy, CopyPlus, Download, Hash, Menu, MousePointer2, Redo2, Square, Type, Undo2, X } from 'lucide-react';
 
 import { marker, numbered, type Annotation, type Comment } from '../shared/annotations';
+import { actionOptions, actionTarget, type AfterCopy } from '../shared/after-copy';
 import type { Settings } from '../shared/settings';
 
 const tools = [
@@ -22,12 +23,12 @@ type Props = {
   exit: () => void;
   copy: () => void;
   copyAll: () => void;
-  copyText: (() => void) | null;
+  copyFallback: { label: string; run: () => void } | null;
   busy: boolean;
   status: string;
   save: () => void;
   settings: Settings;
-  setFormat: (format: Settings['format']) => void;
+  updateSettings: (change: Partial<Settings>) => void;
   panel: 'settings' | 'list' | null;
   togglePanel: (name: 'settings' | 'list') => void;
   items: Annotation[];
@@ -43,11 +44,17 @@ type Props = {
 const itemNames = { rect: '矩形', arrow: '箭头', callout: '编号', text: '文字', pair: '关系' };
 
 export function App(props: Props) {
-  const { tool, choose, editing, finishNote, exit, copy, busy, status, save, settings, setFormat, panel, togglePanel } = props;
+  const { tool, choose, editing, finishNote, exit, copy, busy, status, save, settings, updateSettings, panel, togglePanel } = props;
+  const { afterCopy } = settings;
+  function setAction(action: string) {
+    const next: AfterCopy = action === 'tab' || action === 'scheme' || action === 'shortcuts'
+      ? { action, target: '' } : { action: 'none' };
+    updateSettings({ afterCopy: next });
+  }
   const numbers = new Map(numbered(props.items).map(item => [item.id, item.n]));
   return <div className="dock">
     {status && <div className="status" role="status">{status}
-      {props.copyText && <Button size="sm" variant="outline" onClick={props.copyText}>复制文字</Button>}
+      {props.copyFallback && <Button size="sm" variant="outline" onClick={props.copyFallback.run}>{props.copyFallback.label}</Button>}
     </div>}
     {editing && <form key={editing.id} className="editor" onSubmit={event => {
       event.preventDefault();
@@ -77,10 +84,24 @@ export function App(props: Props) {
     </section>}
     {panel === 'settings' && <section className="panel" aria-label="设置">
       <strong>另存形态</strong>
-      <RadioGroup value={settings.format} onValueChange={value => setFormat(value === 'zip' ? 'zip' : 'files')}>
+      <RadioGroup value={settings.format} onValueChange={value => updateSettings({ format: value === 'zip' ? 'zip' : 'files' })}>
         <label><RadioGroupItem value="files" /> 散文件</label>
         <label><RadioGroupItem value="zip" /> ZIP</label>
       </RadioGroup>
+      <label className="settings-row"><Checkbox checked={settings.copyPath}
+        onCheckedChange={checked => updateSettings({ copyPath: checked === true })} /> 另存后复制路径</label>
+      <label className="settings-row" htmlFor="after-copy">复制后动作</label>
+      <NativeSelect id="after-copy" value={afterCopy.action} onChange={event => setAction(event.target.value)}>
+        {Object.entries(actionOptions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </NativeSelect>
+      {afterCopy.action !== 'none' && <>
+        <label className="settings-row" htmlFor="action-target">
+          {afterCopy.action === 'tab' ? '标签页 URL 或匹配模式' : afterCopy.action === 'scheme' ? 'App 协议地址' : '快捷指令 URL'}
+        </label>
+        <Input id="action-target" type="text" value={afterCopy.target}
+          onChange={event => updateSettings({ afterCopy: { action: afterCopy.action, target: event.target.value } })} />
+        {!actionTarget(afterCopy) && afterCopy.target && <p>请输入有效地址。</p>}
+      </>}
     </section>}
     <div className="toolbar" role="toolbar" aria-label="AnnoToAI 标注工具">
       {tools.map(({ id, label, icon: Icon, ...display }) =>

@@ -12,7 +12,7 @@ import { allDrafts, readDraft, writeDraft } from '../shared/drafts';
 import { environment } from '../shared/env';
 import { markdown, pageExport, pagesMarkdown } from '../shared/export';
 import { checkPixelBytes, fitPng } from '../shared/capture';
-import { copyBundle, writeText, type ExportBundle } from '../shared/clipboard';
+import { copyBundle, copyWhenReady, writeText, type ExportBundle } from '../shared/clipboard';
 import { send, type Capture } from '../shared/messages';
 import { anchor, documentRect, elementAt, pickRect, resolveAnnotations } from '../shared/selector';
 
@@ -60,14 +60,15 @@ function open() {
   let frame = 0;
   let busy = false;
   let status = '';
-  let fallbackText = '';
+  let fallback: { label: string; text: string } | null = null;
   let capturing = false;
   let settings = defaults;
+  let pendingSettings = 0;
   let panel: 'settings' | 'list' | null = null;
 
   function refresh() {
     root.render(<App tool={tool} choose={choose} editing={editing} finishNote={finishNote} exit={exit}
-      copy={() => copy(false)} copyAll={() => copy(true)} copyText={fallbackText ? copyText : null} busy={busy || loading} status={status} save={save} settings={settings} setFormat={setFormat}
+      copy={() => copy(false)} copyAll={() => copy(true)} copyFallback={fallback ? { label: fallback.label, run: copyFallback } : null} busy={busy || loading} status={status} save={save} settings={settings} updateSettings={updateSettings}
       panel={panel} togglePanel={togglePanel} items={items} canUndo={history.canUndo} canRedo={history.canRedo}
       undo={() => replay('undo')} redo={() => replay('redo')} locate={focusItem} remove={remove} clear={() => commit([])} />);
   }
@@ -132,7 +133,8 @@ function open() {
   function copy(all: boolean) {
     if (busy || editing || loading) return;
     busy = true;
-    status = fallbackText = '';
+    status = '';
+    fallback = null;
     const bundle = all ? collectAll() : collect();
     const write = copyBundle(bundle);
     refresh();
@@ -141,8 +143,9 @@ function open() {
         status = errorText(capture.reason);
       } else if (clipboard.status === 'fulfilled') {
         status = '已复制图片和文字';
+        runAfterCopy();
       } else if (!signal.aborted) {
-        fallbackText = capture.value.text;
+        fallback = { label: '复制文字', text: capture.value.text };
         try {
           await send<string>({ type: 'save', format: 'files', files: [{ name: 'shot.png', url: capture.value.png }] });
           status = '图文复制失败，截图已下载。点「复制文字」继续';
@@ -160,11 +163,18 @@ function open() {
     return error instanceof Error ? error.message : String(error);
   }
 
-  async function copyText() {
+  function runAfterCopy() {
+    if (settings.afterCopy.action !== 'none' && !signal.aborted) void send({ type: 'after-copy' }).catch(() => undefined);
+  }
+
+  async function copyFallback() {
+    const pending = fallback;
+    if (!pending) return;
     try {
-      await writeText(fallbackText, content);
-      fallbackText = '';
-      status = '已复制文字';
+      await writeText(pending.text, content);
+      fallback = null;
+      status = pending.label === '复制路径' ? '已复制绝对路径' : '已复制文字';
+      if (pending.label === '复制文字') runAfterCopy();
     } catch (error) {
       status = errorText(error);
     }
@@ -173,13 +183,29 @@ function open() {
 
   function save() {
     if (busy || editing || loading) return;
-    busy = true;
-    status = fallbackText = '';
     const format = settings.format;
-    void collect().then(bundle => send<string>({ type: 'save', format, files: bundleFiles(bundle) })).then(() => {
+    saveSelection(collect().then(bundle => send<string>({ type: 'save', format, files: bundleFiles(bundle) })));
+  }
+
+  function saveSelection(path: Promise<string>) {
+    busy = true;
+    status = '';
+    fallback = null;
+    const { format, copyPath } = settings;
+    const copied = copyPath ? copyWhenReady(path) : Promise.resolve();
+    void Promise.allSettled([path, copied]).then(([result, clipboard]) => {
+      if (result.status === 'rejected') {
+        status = errorText(result.reason);
+        return;
+      }
       status = format === 'zip' ? '已另存 ZIP' : '已另存散文件';
-    }, error => {
-      status = errorText(error);
+      if (copyPath) {
+        if (clipboard.status === 'fulfilled') status += '，已复制绝对路径';
+        else {
+          status += '。点「复制路径」继续';
+          fallback = { label: '复制路径', text: result.value };
+        }
+      }
     }).finally(() => {
       busy = false;
       if (!signal.aborted) refresh();
@@ -187,10 +213,20 @@ function open() {
     refresh();
   }
 
-  function setFormat(format: Settings['format']) {
-    settings = { format };
+  function updateSettings(change: Partial<Settings>) {
+    settings = { ...settings, ...change };
     refresh();
-    void chrome.storage.local.set({ settings }).catch(error => { status = String(error); refresh(); });
+    try {
+      const write = chrome.storage.local.set({ settings });
+      pendingSettings++;
+      void write.catch(error => {
+        status = errorText(error);
+        if (!signal.aborted) refresh();
+      }).finally(() => { pendingSettings--; });
+    } catch (error) {
+      status = errorText(error);
+      refresh();
+    }
   }
 
   function togglePanel(name: typeof panel) {
@@ -427,7 +463,8 @@ function open() {
     items = [];
     revision = undefined;
     drag = moving = undefined;
-    status = fallbackText = '';
+    status = '';
+    fallback = null;
     choose('select');
     void restore(route);
   }
@@ -453,6 +490,14 @@ function open() {
   signal.addEventListener('abort', () => observer.disconnect(), { once: true });
   close = exit;
   void restore(route);
+  const settingsListener: Parameters<typeof chrome.storage.local.onChanged.addListener>[0] = changes => {
+    if (changes.settings && pendingSettings === 0) {
+      settings = readSettings(changes.settings.newValue);
+      refresh();
+    }
+  };
+  chrome.storage.local.onChanged.addListener(settingsListener);
+  signal.addEventListener('abort', () => chrome.storage.local.onChanged.removeListener(settingsListener), { once: true });
   void chrome.storage.local.get('settings').then(({ settings: value }) => {
     settings = readSettings(value);
     if (!signal.aborted) refresh();

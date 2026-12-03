@@ -9,6 +9,6 @@ test('built MV3 manifest exposes on-demand injection with the scheduled permissi
   assert.deepEqual(manifest.host_permissions, ['<all_urls>']);
   assert.equal(manifest.content_scripts, undefined);
   assert.equal(manifest.action.default_popup, undefined);
-  assert.deepEqual(manifest.commands.toggle.suggested_key, { default: 'Ctrl+Shift+M', mac: 'Command+Shift+M' });
+  assert.deepEqual(manifest.commands.toggle.suggested_key, { default: 'Alt+Shift+M', mac: 'Option+Shift+M' });
   await Promise.all([access('dist/content.js'), access('dist/' + manifest.background.service_worker)]);
 });

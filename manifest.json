@@ -9,7 +9,7 @@
   "action": { "default_title": "AnnoToAI · 标注此页" },
   "commands": {
     "toggle": {
-      "suggested_key": { "default": "Ctrl+Shift+M", "mac": "Command+Shift+M" },
+      "suggested_key": { "default": "Alt+Shift+M", "mac": "Option+Shift+M" },
       "description": "Toggle annotation mode"
     }
   }

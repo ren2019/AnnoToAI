@@ -1,3 +1,5 @@
+import { afterCopy } from './shared/after-copy';
+import { readSettings } from './shared/settings';
 import { retryCapture } from './shared/capture';
 import type { Capture, Reply } from './shared/messages';
 import { downloadFiles, isSaveRequest } from './shared/download';
@@ -107,6 +109,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       active ? chrome.storage.session.set({ [key]: true }) : chrome.storage.session.remove(key),
       chrome.tabs.getZoom(tabId),
     ]).then(results => results[3]), respond);
+  }
+  else if (message?.type === 'after-copy' && sender.tab) {
+    const tab = sender.tab;
+    respondTo(chrome.storage.local.get('settings').then(({ settings }) => afterCopy(readSettings(settings).afterCopy, tab)).catch(() => undefined), respond);
   }
   else if (isSaveRequest(message)) respondTo(downloadFiles(message), respond);
   else return;

@@ -83,6 +83,11 @@ try {
   }
   const item = manager.locator('extensions-item').filter({ hasText: 'AnnoToAI' });
   const id = await item.getAttribute('id', { timeout: 10000 });
+  if (native) {
+    await manager.evaluate(extensionId => chrome.developerPrivate.updateExtensionConfiguration({
+      extensionId, pinnedToToolbar: true,
+    }), id);
+  }
   const worker = await poll(async () => context.serviceWorkers().find(worker => new URL(worker.url()).host === id));
   await check('unpacked extension registered', async () => ({
     id, browser: browser.version(), profile, downloads, loader: native ? 'Load unpacked button' : '--load-extension',
@@ -101,6 +106,24 @@ try {
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
     }
   }, page.url());
+  const nativeAction = () => promisify(execFile)('swift', ['scripts/browser-action.swift', String(chrome.pid)], { timeout: 20000 });
+  const nativeShortcut = () => promisify(execFile)('osascript', ['scripts/browser-shortcut.applescript', String(chrome.pid)], { timeout: 10000 });
+  if (native) {
+    await check('native toolbar action and registered keyboard shortcut toggle the same overlay', async () => {
+      const commands = await worker.evaluate(() => chrome.commands.getAll());
+      assert.ok(commands.find(command => command.name === 'toggle').shortcut);
+      const toolbar = host.getByRole('button', { name: '退出标注' });
+      await nativeAction();
+      await toolbar.waitFor();
+      await nativeShortcut();
+      await host.waitFor({ state: 'detached' });
+      await nativeShortcut();
+      await toolbar.waitFor();
+      await nativeAction();
+      await host.waitFor({ state: 'detached' });
+      return commands.find(command => command.name === 'toggle').shortcut;
+    });
+  }
   await check('three fresh documents contain no injected overlay', async () => {
     for (let iteration = 0; iteration < 3; iteration++) {
       await page.reload();
@@ -494,6 +517,81 @@ try {
         assert.equal(urls.length, 2);
         await writeFile(resolve(out, 'copy-all.md'), text);
         return { drafts: urls.length, captures: calls, pastedBytes: Buffer.byteLength(text) };
+      });
+    }
+    if (!['02', '03', '04', '05', '06', '07', '08'].includes(process.env.ANNOTOAI_STAGE)) {
+      await check('paths paste as absolute on-disk directory and ZIP filename after completion', async () => {
+        await page.goto(origin + '/a');
+        await inject();
+        await button('设置').click();
+        await host.getByRole('checkbox', { name: '另存后复制路径' }).check();
+        const paths = [];
+        for (const [radio, suffix] of [['散文件', '/changes.json'], ['ZIP', '']]) {
+          await host.getByRole('radio', { name: radio }).click();
+          await page.keyboard.press('Escape');
+          await button('另存').click();
+          await host.getByText('已复制绝对路径', { exact: false }).waitFor({ timeout: 12000 });
+          await button('退出标注').click();
+          const data = await paste();
+          const path = data.find(item => item.type === 'text/plain').text;
+          assert.ok(path.startsWith(downloads), path);
+          assert.equal(path.endsWith('/pack.zip'), radio === 'ZIP');
+          assert.ok((await readFile(path + suffix)).length > 100);
+          paths.push(path);
+          await inject();
+          await button('设置').click();
+        }
+        await host.getByRole('checkbox', { name: '另存后复制路径' }).uncheck();
+        await page.keyboard.press('Escape');
+        return paths;
+      });
+      await check('after-copy none, matching tab, unknown App scheme and configured shortcut dispatch', async () => {
+        const other = await context.newPage();
+        await other.goto(origin + '/receiver', { waitUntil: 'domcontentloaded' });
+        const settings = host.getByRole('combobox', { name: '复制后动作' });
+        const pickAction = async (action, target, label) => {
+          await page.bringToFront();
+          await button('设置').click();
+          await settings.selectOption(action);
+          if (label) await host.getByRole('textbox', { name: label }).fill(target);
+          await page.keyboard.press('Escape');
+        };
+        const active = () => worker.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0].url);
+        await page.bringToFront();
+        const pagesBefore = context.pages().length;
+        await button('复制本页').click();
+        await host.getByText('已复制图片和文字').waitFor();
+        assert.equal(await active(), page.url());
+        assert.equal(context.pages().length, pagesBefore);
+        await pickAction('tab', origin + '/receiver', '标签页 URL 或匹配模式');
+        await button('复制本页').click();
+        await poll(async () => await active() === other.url());
+        await pickAction('scheme', 'annotoai-test-no-handler://verify', 'App 协议地址');
+        await button('复制本页').click();
+        await host.getByText('已复制图片和文字').waitFor();
+        assert.equal(await active(), page.url());
+        assert.equal(context.pages().length, pagesBefore);
+        await pickAction('shortcuts', 'shortcuts://run-shortcut?name=AnnoToAI%20Fixture', '快捷指令 URL');
+        await worker.evaluate(() => {
+          const original = chrome.tabs.update;
+          globalThis.restoreTabs = () => { chrome.tabs.update = original; };
+          globalThis.requestedShortcut = null;
+          chrome.tabs.update = (id, change) => {
+            if (change.url?.startsWith('shortcuts:')) {
+              globalThis.requestedShortcut = change.url;
+              return Promise.resolve({ id });
+            }
+            return original(id, change);
+          };
+        });
+        await button('复制本页').click();
+        const requested = await poll(() => worker.evaluate(() => globalThis.requestedShortcut));
+        await worker.evaluate(() => globalThis.restoreTabs());
+        assert.equal(requested, 'shortcuts://run-shortcut?name=AnnoToAI%20Fixture');
+        await pickAction('none');
+        await other.close();
+        await button('退出标注').click();
+        return { shortcuts: 'API dispatch observed, system shortcut not run' };
       });
     }
     await check('long document uses viewport bitmap and document coordinates', async () => {

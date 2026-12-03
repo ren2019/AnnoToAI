@@ -190,7 +190,7 @@
 
 在一张任意网页上：
 
-1. 点扩展图标（或 `⌘⇧M`）进入标注模式；
+1. 点扩展图标（或 `⌥⇧M`）进入标注模式；
 2. 画矩形 / 箭头 / 编号 / 文字，指出“这里要改什么”；
 3. 点“复制”，剪贴板里同时有**带标注的截图**和**结构化 Markdown**；
 4. 直接粘进 Claude / ChatGPT / Cursor 等 AI 对话。
@@ -260,7 +260,7 @@ AnnoToAI/
   "action": { "default_title": "Annotate this page" },
   "commands": {
     "toggle": {
-      "suggested_key": { "default": "Ctrl+Shift+M", "mac": "Command+Shift+M" },
+      "suggested_key": { "default": "Alt+Shift+M", "mac": "Option+Shift+M" },
       "description": "Toggle annotation mode"
     }
   }
@@ -710,7 +710,7 @@ AnnoToAI/2026-12-03_1430/changes.json    ← 一份，pages[]
 | `Delete` / `Backspace` | 删除选中标注 |
 | `Ctrl/Cmd+Z` | 撤销 |
 | `Ctrl/Cmd+Shift+Z` | 重做 |
-| `⌘⇧M` / `Ctrl+Shift+M` | 开关标注模式 |
+| `⌥⇧M` / `Alt+Shift+M` | 开关标注模式 |
 
 退出时必须：移除 canvas / toolbar / 所有 window 监听器；恢复被临时改过的内联样式；不要动 `document.body.style.overflow`（会引起页面 reflow）。
 

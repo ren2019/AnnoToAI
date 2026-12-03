@@ -71,3 +71,5 @@
   overflow-wrap: anywhere;
 }
 .panel label { display: flex; gap: 6px; align-items: center; }
+.settings-row { margin-top: 10px; margin-bottom: 4px; }
+.status button { margin-inline-start: 8px; }

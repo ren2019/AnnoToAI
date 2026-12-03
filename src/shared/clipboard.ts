@@ -27,3 +27,10 @@ export function writeText(text: string, container: HTMLElement) {
     input.remove();
   }
 }
+
+export async function copyWhenReady(text: Promise<string>) {
+  if (!navigator.clipboard || typeof ClipboardItem === 'undefined') throw new Error('此页面不支持延迟复制路径');
+  const value = text.then(path => new Blob([path], { type: 'text/plain' }));
+  void value.catch(() => undefined);
+  await navigator.clipboard.write([new ClipboardItem({ 'text/plain': value })]);
+}
