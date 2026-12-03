@@ -67,7 +67,7 @@ packages:
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
 
   '@magpie-ui/react@file:vendor/magpie-ui-react-0.1.0.tgz':
-    resolution: {integrity: sha512-YwpMhtT/W5Dep+xCpVXaOogYD46bm0+a6NlbA+OZI54oh5Tl2KQTmZON0lZPs3F0Pkan9Z+QtWh/NodNwnpXDQ==}
+    resolution: {integrity: sha512-YwpMhtT/W5Dep+xCpVXaOogYD46bm0+a6NlbA+OZI54oh5Tl2KQTmZON0lZPs3F0Pkan9Z+QtWh/NodNwnpXDQ==, tarball: file:vendor/magpie-ui-react-0.1.0.tgz}
     version: 0.1.0
     engines: {node: '>=22.12.0'}
     peerDependencies:
