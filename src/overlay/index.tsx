@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App, type Tool } from './App';
 import { boundsOf, makeCanvas, hit } from './canvas';
 import layout from './overlay.css?inline';
+import { waitForPaint } from './wait-for-paint';
 import { isComment, moved, newId, type Anchor, type Annotation, type Comment, type Pair, type Point, type Rect } from '../shared/annotations';
 import { measure } from '../shared/relation';
 import { History } from '../shared/history';
@@ -108,7 +109,7 @@ function open() {
     surface.paint(annotations);
     const viewport = viewportSignature();
     try {
-      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      await waitForPaint(signal);
       const { png, zoom } = await send<Capture>({ type: 'capture' });
       if (signal.aborted || page.url !== location.href || viewportSignature() !== viewport) {
         throw new Error('截图已取消：页面或视口已改变');
@@ -331,12 +332,13 @@ function open() {
       updatedAt: new Date().toISOString(), env: environment(surface.mode, zoom), items,
     };
     revision = items.length ? draft.revision : undefined;
-    writes = writeDraft(draft).then(() => {
+    writes = writes.catch(() => undefined).then(() => writeDraft(draft)).then(() => {
       if (!draft.items.length && route === draft.url && !revision) {
         shotRevision = null;
         return send({ type: 'clear-shot' });
       }
-    }).catch(error => {
+    });
+    void writes.catch(error => {
       status = '草稿未保存。' + errorText(error);
       if (!signal.aborted) refresh();
     });

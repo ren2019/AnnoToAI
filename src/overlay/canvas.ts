@@ -11,7 +11,7 @@ export function canvasMode(width: number, height: number, dpr: number) {
 
 export function documentSize() {
   const root = document.documentElement;
-  return { width: Math.max(root.scrollWidth, innerWidth), height: Math.max(root.scrollHeight, innerHeight) };
+  return { width: Math.max(root.scrollWidth, root.clientWidth), height: Math.max(root.scrollHeight, root.clientHeight) };
 }
 
 function line(ctx: CanvasRenderingContext2D, from: Point, to: Point) {
@@ -102,7 +102,9 @@ export function makeCanvas(shadow: ShadowRoot) {
     canvas.style.height = '0px';
     const document = documentSize();
     mode = canvasMode(document.width, document.height, devicePixelRatio);
-    size = mode === 'viewport' ? { width: innerWidth, height: innerHeight } : document;
+    size = mode === 'viewport'
+      ? { width: canvas.ownerDocument.documentElement.clientWidth, height: canvas.ownerDocument.documentElement.clientHeight }
+      : document;
     ratio = Math.min(devicePixelRatio, Math.sqrt(maxPixelBytes / (size.width * size.height * 4)));
     canvas.style.position = mode === 'viewport' ? 'fixed' : 'absolute';
     canvas.style.width = `${size.width}px`;

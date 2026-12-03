@@ -17,9 +17,7 @@ function sessionKey(id: number) {
 }
 
 function inTab(id: number, task: () => Promise<void>) {
-  const next = (actions.get(id) ?? Promise.resolve()).then(task).catch(() => {
-    // Navigation and restricted documents can reject injection.
-  });
+  const next = (actions.get(id) ?? Promise.resolve()).then(task).catch(() => undefined);
   actions.set(id, next);
   void next.then(() => { if (actions.get(id) === next) actions.delete(id); });
 }

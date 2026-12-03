@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { createServer } from 'node:http';
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash, X509Certificate } from 'node:crypto';
+import { createServer } from 'node:https';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
+import { recordPage } from './browser-video.mjs';
 
 const out = process.env.ANNOTOAI_EVIDENCE
   ? resolve(process.env.ANNOTOAI_EVIDENCE)
@@ -23,8 +25,17 @@ await writeFile(resolve(profile, 'Default/Preferences'), JSON.stringify({
 const dist = resolve('dist');
 const headed = process.env.ANNOTOAI_HEADED === '1' || process.env.ANNOTOAI_NATIVE === '1';
 const native = process.env.ANNOTOAI_NATIVE === '1';
-const server = createServer((request, response) => {
+const certPath = resolve(profile, 'fixture.crt');
+const keyPath = resolve(profile, 'fixture.key');
+execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+  '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1,DNS:localhost', '-keyout', keyPath, '-out', certPath],
+{ stdio: 'ignore' });
+const cert = await readFile(certPath);
+const key = await readFile(keyPath);
+const spki = createHash('sha256').update(new X509Certificate(cert).publicKey.export({ format: 'der', type: 'spki' })).digest('base64');
+const server = createServer({ cert, key }, (request, response) => {
   response.setHeader('Content-Type', 'text/html; charset=utf-8');
+  if (request.url === '/frame') return response.end('<title>Cross origin frame</title><button>Frame button</button>');
   const page = request.url === '/a' ? 'Page A' : request.url === '/b' ? 'Page B' : 'AnnoToAI Fixture';
   const paper = request.url === '/a' ? '#f5f8fc' : request.url === '/b' ? '#f6faf0' : 'white';
   response.end(`<!doctype html><html dir="ltr"><title>${page}</title>
@@ -38,22 +49,46 @@ const server = createServer((request, response) => {
     <input aria-label="Host input"><textarea aria-label="Paste receiver" onpaste="window.paste = Promise.all(Array.from(event.clipboardData.items, async item => item.kind === 'file' ? {type:item.type, bytes:Array.from(new Uint8Array(await item.getAsFile().arrayBuffer()))} : {type:item.type, text:await new Promise(r=>item.getAsString(r))}))"></textarea></header>
     <main><div class="cards"><div id="duplicate" class="card">First card</div>
     <div id="duplicate" class="card">Second card</div></div>
-    <iframe title="Frame" src="about:blank"></iframe></main></html>`);
+    <iframe title="Frame" src="${request.url === '/iframe' ? 'https://localhost:' + server.address().port + '/frame' : 'about:blank'}"></iframe></main></html>`);
 });
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
-const origin = `http://127.0.0.1:${server.address().port}`;
+const origin = `https://127.0.0.1:${server.address().port}`;
 
-const chrome = spawn(process.env.ANNOTOAI_CHROMIUM || chromium.executablePath(), [
-  `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
-  '--disable-background-networking', '--disable-component-update', '--no-proxy-server',
-  ...(!headed ? ['--headless=new'] : []),
-  ...(!native ? [`--load-extension=${dist}`] : []),
-  ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
-  '--force-device-scale-factor=2', '--window-size=1460,1070', 'about:blank',
-], { stdio: ['ignore', 'ignore', 'pipe'] });
+let chrome;
 let chromeErrors = '';
-chrome.stderr.on('data', data => { chromeErrors = (chromeErrors + data).slice(-8000); });
+let browser;
+
+async function startChromium(windowed, installByFlag) {
+  const portFile = resolve(profile, 'DevToolsActivePort');
+  await rm(portFile, { force: true });
+  chrome = spawn(process.env.ANNOTOAI_CHROMIUM || chromium.executablePath(), [
+    `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
+    `--ignore-certificate-errors-spki-list=${spki}`,
+    '--disable-background-networking', '--disable-component-update', '--no-proxy-server',
+    ...(!windowed ? ['--headless=new', '--force-device-scale-factor=2'] : []),
+    ...(installByFlag ? [`--load-extension=${dist}`] : []),
+    ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
+    '--window-size=1460,1070', 'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  chrome.stderr.on('data', data => { chromeErrors = (chromeErrors + data).slice(-8000); });
+  const devtools = await poll(() => readFile(portFile, 'utf8'));
+  browser = await chromium.connectOverCDP(`http://127.0.0.1:${devtools.split('\n')[0]}`, { noDefaults: true });
+  return browser.contexts()[0];
+}
+
+async function stopChromium() {
+  if (!chrome || chrome.exitCode !== null || chrome.signalCode !== null) return;
+  const exited = once(chrome, 'exit');
+  if (browser?.isConnected()) {
+    const cdp = await browser.newBrowserCDPSession().catch(() => undefined);
+    await cdp?.send('Browser.close').catch(() => undefined);
+    await Promise.race([exited, delay(3000)]);
+  }
+  if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill();
+  await exited;
+}
+
 const reports = [];
 const check = async (name, fn) => {
   const result = await fn();
@@ -69,11 +104,8 @@ async function poll(fn) {
   throw new Error('Browser state did not arrive');
 }
 
-let browser;
 try {
-  const devtools = await poll(() => readFile(resolve(profile, 'DevToolsActivePort'), 'utf8'));
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${devtools.split('\n')[0]}`, { noDefaults: true });
-  const context = browser.contexts()[0];
+  let context = await startChromium(headed, !native);
   const manager = context.pages()[0];
   await manager.goto('chrome://extensions');
   if (native) {
@@ -94,16 +126,17 @@ try {
     }), id);
     await manager.screenshot({ path: resolve(out, 'load-unpacked.png') });
   }
-  const worker = await poll(async () => context.serviceWorkers().find(worker => new URL(worker.url()).host === id));
+  const findWorker = () => poll(async () => context.serviceWorkers().find(worker => new URL(worker.url()).host === id));
+  let worker = await findWorker();
   await check('unpacked extension registered', async () => ({
     id, browser: browser.version(), profile, downloads, loader: native ? 'Load unpacked button' : '--load-extension',
   }));
-  const page = manager;
-  page.setDefaultTimeout(5000);
+  let page = manager;
+  page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', error => { errors.push(error.message); console.error('Page error:', error.message); });
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
-  const host = page.locator('#annotoai');
+  let host = page.locator('#annotoai');
   const inject = () => worker.evaluate(async url => {
     const [tab] = await chrome.tabs.query({ url });
     try {
@@ -114,6 +147,7 @@ try {
   }, page.url());
   const nativeAction = () => promisify(execFile)('swift', ['scripts/browser-action.swift', String(chrome.pid)], { timeout: 20000 });
   const nativeShortcut = () => promisify(execFile)('osascript', ['scripts/browser-shortcut.applescript', String(chrome.pid)], { timeout: 10000 });
+  const pressEscape = () => page.keyboard.press('Escape');
   if (native) {
     await check('native toolbar action and registered keyboard shortcut toggle the same overlay', async () => {
       const commands = await worker.evaluate(() => chrome.commands.getAll());
@@ -129,7 +163,22 @@ try {
       await host.waitFor({ state: 'detached' });
       return commands.find(command => command.name === 'toggle').shortcut;
     });
+    await stopChromium();
+    context = await startChromium(false, false);
+    page = context.pages()[0];
+    page.setDefaultTimeout(8000);
+    page.on('pageerror', error => { errors.push(error.message); console.error('Page error:', error.message); });
+    host = page.locator('#annotoai');
+    await check('same isolated profile retained the native unpacked install without a load flag', async () => {
+      await page.goto('chrome://extensions');
+      const extension = page.locator('extensions-item').filter({ hasText: 'AnnoToAI' });
+      assert.equal(await extension.getAttribute('id'), id);
+      worker = await findWorker();
+      return { id, profile };
+    });
+    await page.goto(origin);
   }
+  const stopDemo = process.env.ANNOTOAI_RECORD === '1' ? await recordPage(context, page, out) : null;
   await check('three fresh documents contain no injected overlay', async () => {
     for (let iteration = 0; iteration < 3; iteration++) {
       await page.reload();
@@ -139,7 +188,13 @@ try {
   await check('activation, exit and page interactions', async () => {
     await inject();
     await host.getByRole('button', { name: '退出标注' }).waitFor();
-    await page.keyboard.press('Escape');
+    await page.bringToFront();
+    await host.getByRole('button', { name: '选择' }).focus();
+    await page.waitForFunction(() => {
+      const shadow = document.querySelector('#annotoai')?.shadowRoot;
+      return shadow && !shadow.querySelector('button[aria-label="复制本页"]')?.disabled;
+    });
+    await pressEscape();
     await host.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'Host button' }).click();
     await page.getByRole('button', { name: 'Clicked' }).waitFor();
@@ -191,12 +246,13 @@ try {
       await page.mouse.click(25, 220);
       await note('Readable text');
       await page.emulateMedia({ colorScheme: 'dark' });
+      await page.evaluate(() => { document.body.style.background = '#202128'; });
       await page.screenshot({ path: resolve(out, 'annotations.png') });
       const ink = await canvas.evaluate(c => [...c.getContext('2d').getImageData(20 * devicePixelRatio, 230 * devicePixelRatio, 5, 1).data].some(Boolean));
       assert.equal(ink, true);
-      await page.keyboard.press('Escape');
+      await pressEscape();
       await host.locator('button[aria-label="选择"][aria-pressed="true"]').waitFor();
-      await page.keyboard.press('Escape');
+      await pressEscape();
       await host.waitFor({ state: 'detached' });
     });
     const paste = async () => {
@@ -254,7 +310,7 @@ try {
         const looseBytes = (await Promise.all(files.map(file => readFile(resolve(base, loose, file))))).reduce((sum, file) => sum + file.length, 0);
         await button('设置').click();
         await host.getByRole('radio', { name: 'ZIP' }).click();
-        await page.keyboard.press('Escape');
+        await pressEscape();
         const zipStart = performance.now();
         await button('另存').click();
         await host.getByText('已另存 ZIP').waitFor({ timeout: 12000 });
@@ -275,6 +331,7 @@ try {
         return { looseBytes, looseMs, zipBytes: (await readFile(zip)).length, zipMs };
       });
     }
+    if (stopDemo) await check('single-page demo recording', stopDemo);
     if (!['02', '03', '04'].includes(process.env.ANNOTOAI_STAGE)) {
       await check('edit text, move, delete, undo, redo, mutually exclusive panels and badge', async () => {
         await page.evaluate(() => scrollTo(0, 0));
@@ -311,7 +368,7 @@ try {
           return await chrome.action.getBadgeText({ tabId: tab.id });
         }, page.url());
         assert.equal(text, '1');
-        await page.keyboard.press('Escape');
+        await pressEscape();
         await host.getByRole('region', { name: '本页标注列表' }).waitFor({ state: 'detached' });
       });
     }
@@ -424,9 +481,9 @@ try {
         await move('#card-a', true);
         await move('#card-a', true);
         assert.equal(await host.getByRole('textbox').count(), 0);
-        await page.keyboard.press('Escape');
+        await pressEscape();
         assert.equal(await button('关系').getAttribute('aria-pressed'), 'true');
-        await page.keyboard.press('Escape');
+        await pressEscape();
         await host.locator('button[aria-label="选择"][aria-pressed="true"]').waitFor();
         await button('关系').click();
         await move('#card-a', true);
@@ -496,7 +553,7 @@ try {
         await page.goto(origin + '/a');
         await button('本页标注列表').click();
         await host.getByText('First page draft', { exact: false }).first().waitFor();
-        await page.keyboard.press('Escape');
+        await pressEscape();
         const inactive = await context.newPage();
         await inactive.goto(origin + '/untouched', { waitUntil: 'domcontentloaded' });
         assert.equal(await inactive.locator('#annotoai').count(), 0);
@@ -534,7 +591,7 @@ try {
         const paths = [];
         for (const [radio, suffix] of [['散文件', '/changes.json'], ['ZIP', '']]) {
           await host.getByRole('radio', { name: radio }).click();
-          await page.keyboard.press('Escape');
+          await pressEscape();
           await button('另存').click();
           await host.getByText('已复制绝对路径', { exact: false }).waitFor({ timeout: 12000 });
           await button('退出标注').click();
@@ -548,7 +605,7 @@ try {
           await button('设置').click();
         }
         await host.getByRole('checkbox', { name: '另存后复制路径' }).uncheck();
-        await page.keyboard.press('Escape');
+        await pressEscape();
         return paths;
       });
       await check('after-copy none, matching tab, unknown App scheme and configured shortcut dispatch', async () => {
@@ -560,7 +617,7 @@ try {
           await button('设置').click();
           await settings.selectOption(action);
           if (label) await host.getByRole('textbox', { name: label }).fill(target);
-          await page.keyboard.press('Escape');
+          await pressEscape();
         };
         const active = () => worker.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0].url);
         await page.bringToFront();
@@ -612,7 +669,7 @@ try {
         await missing.waitFor();
         assert.equal(await missing.getByText('尚未采集', { exact: false }).count(), 2);
         assert.equal((await readdir(base)).length, count);
-        await page.keyboard.press('Escape');
+        await pressEscape();
         await button('本页标注列表').click();
         await button('采集本页截图').click();
         await host.getByText('已采集本页截图', { exact: true }).waitFor();
@@ -631,7 +688,7 @@ try {
         assert.match(await missing.innerText(), /草稿已更新/);
         assert.equal((await readdir(base)).length, count);
         await page.screenshot({ path: resolve(out, 'needs-recapture.png') });
-        await page.keyboard.press('Escape');
+        await pressEscape();
         await button('本页标注列表').click();
         await button('采集本页截图').click();
         await host.getByText('已采集本页截图', { exact: true }).waitFor();
@@ -680,6 +737,174 @@ try {
         return { entries: names, files: loose, zip, imagesByteEqual: true };
       });
     }
+    if (process.env.ANNOTOAI_STAGE === undefined) {
+      await check('permission warnings include every website and downloads', async () => {
+        const warnings = await worker.evaluate(() => chrome.management.getPermissionWarningsByManifest(JSON.stringify(chrome.runtime.getManifest())));
+        assert.ok(warnings.some(item => /all (?:websites|sites)|所有网站/i.test(item)), JSON.stringify(warnings));
+        assert.ok(warnings.some(item => /downloads|下载/i.test(item)), JSON.stringify(warnings));
+        return warnings;
+      });
+      await check('active session leaves Chrome and Web Store surfaces without an overlay', async () => {
+        await page.goto(origin + '/restrictions');
+        await inject();
+        await host.getByRole('toolbar').waitFor();
+        await page.goto('chrome://version');
+        assert.equal(await host.count(), 0);
+        const store = 'https://chromewebstore.google.com/';
+        await page.route(store + '**', route =>
+          route.fulfill({ contentType: 'text/html', body: '<title>Web Store restricted origin fixture</title>' }));
+        await page.goto(store, { waitUntil: 'domcontentloaded' });
+        assert.equal(await host.count(), 0);
+        await page.unroute(store + '**');
+        assert.deepEqual(errors, []);
+        await page.goto(origin + '/restrictions');
+        await button('退出标注').click();
+      });
+      await check('cross-origin iframe is anchored as an outer frame', async () => {
+        await page.goto(origin + '/iframe');
+        await page.frameLocator('iframe').getByRole('button', { name: 'Frame button' }).waitFor();
+        await inject();
+        await button('编号').click();
+        await move('iframe', true);
+        await note('Only the frame');
+        await button('复制本页').click();
+        await host.getByText('已复制图片和文字', { exact: true }).waitFor();
+        await button('退出标注').click();
+        const items = await paste();
+        const text = items.find(item => item.type === 'text/plain').text;
+        assert.match(text, /Only the frame[\s\S]*Element: .*iframe[\s\S]*Selector: `iframe`/);
+      });
+      await check('rapid edits persist only their latest URL revision and selection does not add undo entries', async () => {
+        await page.goto(origin + '/edit-race');
+        await inject();
+        const tab = await worker.evaluate(async url => (await chrome.tabs.query({ url }))[0].id, page.url());
+        await worker.evaluate(async tabId => {
+          await chrome.scripting.executeScript({ target: { tabId }, func: () => {
+            const original = chrome.storage.local.set;
+            let first = true;
+            chrome.storage.local.set = async function (change) {
+              if (first && Object.keys(change).some(key => key.startsWith('draft:'))) {
+                first = false;
+                await new Promise(resolve => setTimeout(resolve, 1200));
+              }
+              return original.call(chrome.storage.local, change);
+            };
+          }});
+        }, tab);
+        await button('文字').click();
+        await page.mouse.click(70, 420);
+        await note('First revision');
+        await button('选择').click();
+        await page.mouse.dblclick(90, 420);
+        await note('Latest revision');
+        await button('设置').click();
+        const pathSetting = host.getByRole('checkbox', { name: '另存后复制路径' });
+        if (await pathSetting.isChecked()) await pathSetting.uncheck();
+        await pressEscape();
+        const draft = await poll(() => worker.evaluate(async url => {
+          const key = 'draft:' + url;
+          const { [key]: draft } = await chrome.storage.local.get(key);
+          return draft?.items[0].note === 'Latest revision' ? draft : null;
+        }, page.url()));
+        const nodes = () => host.evaluate(node => node.shadowRoot.querySelectorAll('*').length);
+        const baseline = await nodes();
+        for (let iteration = 0; iteration < 100; iteration++) {
+          await page.mouse.click(90, 420);
+          await pressEscape();
+        }
+        assert.equal(await nodes(), baseline);
+        await button('撤销').click();
+        await button('本页标注列表').click();
+        await host.getByText('First revision', { exact: true }).waitFor();
+        await button('重做').click();
+        await host.getByText('Latest revision', { exact: true }).waitFor();
+        await button('退出标注').click();
+        return { nodeCount: baseline, selectionCycles: 100, restored: draft.items[0].note };
+      });
+      await check('toolbar and settings fit all blueprint widths and browser zoom is measured', async () => {
+        await page.goto(origin + '/responsive');
+        await inject();
+        const cdp = await context.newCDPSession(page);
+        const observations = [];
+        for (const width of [1600, 1440, 1280, 1024, 900, 820, 760, 700]) {
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 2, mobile: false });
+          await page.waitForFunction(expected => innerWidth === expected, width);
+          await button('设置').click();
+          const bounds = await host.getByRole('toolbar').boundingBox();
+          const settingsBounds = await host.getByRole('region', { name: '设置' }).boundingBox();
+          const css = await button('复制本页').locator('span').evaluate(node => getComputedStyle(node).display);
+          assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width);
+          assert.ok(settingsBounds.x >= 0 && settingsBounds.x + settingsBounds.width <= width);
+          assert.equal(css === 'none', width <= 900);
+          observations.push({ width, toolbar: Math.round(bounds.width), actionText: css !== 'none' });
+          if (width === 700) await page.screenshot({ path: resolve(out, 'toolbar-700.png') });
+          await pressEscape();
+        }
+        await cdp.send('Emulation.clearDeviceMetricsOverride');
+        await worker.evaluate(async url => {
+          const [tab] = await chrome.tabs.query({ url });
+          await chrome.tabs.setZoom(tab.id, 1.25);
+        }, page.url());
+        await button('编号').click();
+        await move('.card', true);
+        await note('125% anchored');
+        await button('设置').click();
+        await host.getByRole('radio', { name: 'ZIP' }).click();
+        const pathSetting = host.getByRole('checkbox', { name: '另存后复制路径' });
+        if (await pathSetting.isChecked()) await pathSetting.uncheck();
+        await pressEscape();
+        await button('另存').click();
+        await host.getByText('已另存 ZIP', { exact: true }).waitFor();
+        const folder = resolve(downloads, 'AnnoToAI');
+        const latest = (await readdir(folder)).sort().at(-1);
+        const zip = resolve(folder, latest, 'pack.zip');
+        const data = JSON.parse(execFileSync('unzip', ['-p', zip, 'changes.json'], { encoding: 'utf8' }));
+        const png = PNG.sync.read(execFileSync('unzip', ['-p', zip, 'shot.png'], { maxBuffer: 2_100_000 }));
+        assert.equal(data.env.zoom, 1.25);
+        assert.equal(data.items[0].target.rect.w, 150);
+        const { x, y, h } = data.items[0].target.rect;
+        const left = Math.round(x * png.width / data.env.viewport.width);
+        const middle = Math.round((y + h / 2) * png.height / data.env.viewport.height);
+        const red = (row, col) => {
+          const offset = (row * png.width + col) * 4;
+          return png.data[offset] > 190 && png.data[offset + 1] < 130 && png.data[offset + 2] < 140;
+        };
+        assert.ok([-3, -2, -1, 0, 1, 2, 3].some(delta => red(middle, left + delta)));
+        await worker.evaluate(async url => {
+          const [tab] = await chrome.tabs.query({ url });
+          await chrome.tabs.setZoom(tab.id, 1);
+        }, page.url());
+        await button('退出标注').click();
+        return { widths: observations, zoom: data.env.zoom, targetWidth: data.items[0].target.rect.w };
+      });
+      await check('active-tab switch discards the pending capture and restores the toolbar', async () => {
+        await page.goto(origin + '/switch');
+        await inject();
+        const other = await context.newPage();
+        await other.goto(origin + '/other', { waitUntil: 'domcontentloaded' });
+        await page.bringToFront();
+        await worker.evaluate(() => {
+          const original = chrome.tabs.captureVisibleTab;
+          globalThis.captureStarted = false;
+          globalThis.restoreCapture = () => { chrome.tabs.captureVisibleTab = original; };
+          chrome.tabs.captureVisibleTab = async (...args) => {
+            globalThis.captureStarted = true;
+            await new Promise(resolve => setTimeout(resolve, 1250));
+            return original(...args);
+          };
+        });
+        await button('复制本页').click();
+        await poll(() => worker.evaluate(() => globalThis.captureStarted));
+        await other.bringToFront();
+        await delay(1400);
+        await page.bringToFront();
+        await host.getByText('截图已取消', { exact: false }).waitFor();
+        assert.equal(await button('复制本页').isEnabled(), true);
+        await worker.evaluate(() => globalThis.restoreCapture());
+        await other.close();
+        await button('退出标注').click();
+      });
+    }
     await check('long document uses viewport bitmap and document coordinates', async () => {
       await page.goto(origin + '/long');
       await inject();
@@ -701,6 +926,5 @@ try {
   await writeFile(resolve(out, 'results.json'), JSON.stringify(reports, null, 2));
   console.log('Evidence:', out);
   server.close();
-  await browser?.close();
-  if (chrome.exitCode === null) chrome.kill();
+  await stopChromium();
 }

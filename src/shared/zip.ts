@@ -1,5 +1,6 @@
 export type ZipEntry = { name: string; bytes: Uint8Array };
 
+const utf8FilenameFlag = 0x800;
 const crcTable = Uint32Array.from({ length: 256 }, (_, n) => {
   for (let bit = 0; bit < 8; bit++) n = (n >>> 1) ^ (n & 1 ? 0xedb88320 : 0);
   return n;
@@ -23,7 +24,7 @@ export function storeZip(entries: ZipEntry[]) {
   for (const { name, bytes, crc } of files) {
     view.setUint32(local, 0x04034b50, true);
     view.setUint16(local + 4, 20, true);
-    view.setUint16(local + 6, 0x800, true); // UTF-8 filenames, stored bytes.
+    view.setUint16(local + 6, utf8FilenameFlag, true);
     view.setUint16(local + 12, 33, true); // 1980-01-01, minimum DOS date.
     view.setUint32(local + 14, crc, true);
     view.setUint32(local + 18, bytes.length, true);
@@ -35,7 +36,7 @@ export function storeZip(entries: ZipEntry[]) {
     view.setUint32(central, 0x02014b50, true);
     view.setUint16(central + 4, 20, true);
     view.setUint16(central + 6, 20, true);
-    view.setUint16(central + 8, 0x800, true);
+    view.setUint16(central + 8, utf8FilenameFlag, true);
     view.setUint16(central + 14, 33, true);
     view.setUint32(central + 16, crc, true);
     view.setUint32(central + 20, bytes.length, true);

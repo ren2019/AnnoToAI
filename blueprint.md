@@ -3,7 +3,7 @@
 > 就这儿，标给 AI 看。  
 > Show AI exactly where.
 
-状态：设计稿，未实现  
+状态：本地测试版，验收见 [本地测试记录](docs/local-test.md)\
 定位：把网页上的标注连同截图与变更说明交给 AI 编程助手。  
 延后项与触发条件见 [ROADMAP.md](ROADMAP.md)。
 
@@ -787,7 +787,7 @@ AnnoToAI/2026-12-03_1430/changes.json    ← 一份，pages[]
 
 ### 之后
 
-P0 与 P1 之外的延后项不再排期，统一见 [`ROADMAP.md`](ROADMAP.md)：全页导出（3.3 / 3.4 / 3.5 / 3.6 / 3.9）、压缩（3.7）、缩放手柄（4.7）、圆/椭圆（4.10）、快捷键引导（1.8）。
+P0 与 P1 之外的延后项不再排期，统一见 [`ROADMAP.md`](ROADMAP.md)：全页导出（3.3 / 3.4 / 3.5 / 3.6 / 3.9）、缩放手柄（4.7）、圆/椭圆（4.10）、快捷键引导（1.8）。
 
 每条都写了触发信号——**没出现那个信号就不启动**，避免为了“看起来完整”而提前做工。
 
@@ -826,7 +826,7 @@ P0 与 P1 之外的延后项不再排期，统一见 [`ROADMAP.md`](ROADMAP.md)�
 
 | 坑 | 处理 |
 |---|---|
-| `activeTab` 在导航后失效 | 刷新/跳转后重新点图标；这是按需注入的代价 |
+| `activeTab` 在导航后失效 | 激活会话导航后用 §4 的 host 权限续注入 |
 | `body { position: relative }` 导致画布偏移 | 画布挂 `document.documentElement`，不要挂 `body` |
 | 重复注入 overlay.js | 启动时检查 `window.__annoToAI`，已存在则只发送 toggle |
 | `captureVisibleTab` 限流 2 次/秒 | `MAX_CAPTURE` 时 650 ms 重试，最多 4 次 |
@@ -841,7 +841,7 @@ P0 与 P1 之外的延后项不再排期，统一见 [`ROADMAP.md`](ROADMAP.md)�
 
 ## 16. 延伸：callout 元素拾取（DevTools 式高亮）
 
-状态：设计稿，未实现。是阶段 1 的核心交互（§0.1 `2.1` / `2.2`）。§9 的 selector 生成规则不变；本节只改变“选中哪个元素”的交互，以及 callout 在页面上的视觉表达。
+状态：本地测试版，验收见 [本地测试记录](docs/local-test.md)。是阶段 1 的核心交互（§0.1 `2.1` / `2.2`）。§9 的 selector 生成规则不变；本节只改变“选中哪个元素”的交互，以及 callout 在页面上的视觉表达。
 
 ### 16.1 目标
 
