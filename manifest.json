@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AnnoToAI",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "description": "Annotate a page and copy the screenshot and change notes.",
   "permissions": ["activeTab", "scripting", "storage", "downloads"],
   "host_permissions": ["<all_urls>"],

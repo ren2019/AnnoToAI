@@ -3,13 +3,16 @@
 > 就这儿，标给 AI 看。  
 > Show AI exactly where.
 
-AnnoToAI 是 Chromium 本地测试扩展。它把网页上的矩形、箭头、编号、文字和元素关系随视口截图交给 AI 编程助手。草稿、设置和采集的截图保存在浏览器中。
+AnnoToAI 是一款 Chromium 扩展。它把网页上的矩形、箭头、编号、文字和元素关系随视口截图交给 AI 编程助手。草稿、设置和采集的截图保存在浏览器中。
 
-## 安装本地测试版
+## 安装
 
-1. 在 Chrome 或 Chromium 打开 `chrome://extensions`。Edge 使用 `edge://extensions`。
-2. 开启「开发者模式」，点击「加载已解压的扩展」，选择本仓库的 `dist/`。
-3. 在普通网页点击 AnnoToAI 图标进入标注。也可按 macOS 的 `⌥⇧M` 或其他系统的 `Alt+Shift+M`。
+1. 下载并解压 `AnnoToAI-0.0.1.zip`。 [GitHub Release](https://github.com/ren2019/AnnoToAI/releases/tag/v0.0.1)
+2. 在 Chrome 或 Ego 打开 `chrome://extensions`。Edge 使用 `edge://extensions`。
+3. 开启「开发者模式」，点击「加载已解压的扩展」，选择含有 `manifest.json` 的解压目录。使用源码构建时选择 `dist/`。
+4. 在普通网页点击 AnnoToAI 图标进入标注。也可按 macOS 的 `⌥⇧M` 或其他系统的 `Alt+Shift+M`。
+
+扩展通过浏览器图标或快捷键启动。访问所有网站的权限用于跨页续标注，下载权限用于另存和读取已保存路径。安装包附第三方许可文本。
 
 ## 交付标注
 

@@ -20,6 +20,7 @@ for (const [name, entry] of Object.entries({
         },
       },
       emptyOutDir: false,
+      license: name === 'content' ? { fileName: 'THIRD-PARTY-LICENSES.md' } : false,
       lib: { entry, name: 'AnnoToAI', formats: ['iife'], fileName: () => name + '.js' },
     },
   });

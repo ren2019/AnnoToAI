@@ -4,6 +4,8 @@ import { test } from 'node:test';
 
 test('built MV3 manifest exposes on-demand injection with the scheduled permissions', async () => {
   const manifest = JSON.parse(await readFile('dist/manifest.json', 'utf8'));
+  const packageJson = JSON.parse(await readFile('package.json', 'utf8'));
+  assert.equal(manifest.version, packageJson.version);
   assert.equal(manifest.manifest_version, 3);
   assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage', 'downloads']);
   assert.deepEqual(manifest.host_permissions, ['<all_urls>']);

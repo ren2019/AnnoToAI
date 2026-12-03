@@ -3,7 +3,7 @@
 > 就这儿，标给 AI 看。  
 > Show AI exactly where.
 
-状态：本地测试版，验收见 [本地测试记录](docs/local-test.md)\
+状态：已发布 0.0.1。验收见 [本地测试记录](docs/local-test.md)。\
 定位：把网页上的标注连同截图与变更说明交给 AI 编程助手。  
 延后项与触发条件见 [ROADMAP.md](ROADMAP.md)。
 
@@ -252,7 +252,7 @@ AnnoToAI/
 {
   "manifest_version": 3,
   "name": "AnnoToAI",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "description": "Annotate a page and copy screenshot + change notes.",
   "permissions": ["activeTab", "scripting", "storage", "downloads"],
   "host_permissions": ["<all_urls>"],
@@ -486,7 +486,7 @@ Markdown 给人读、直接粘贴；JSON 给 agent 读、可 diff、可回归。
     "viewport": { "width": 1440, "height": 900 },
     "document": { "width": 1440, "height": 3200 },
     "scrollY": 0,
-    "extensionVersion": "0.1.0"
+    "extensionVersion": "0.0.1"
   },
   "page": { "title": "...", "url": "...", "capturedAt": "2026-12-03T14:05:00+08:00" },
   "items": [
@@ -841,7 +841,7 @@ P0 与 P1 之外的延后项不再排期，统一见 [`ROADMAP.md`](ROADMAP.md)�
 
 ## 16. 延伸：callout 元素拾取（DevTools 式高亮）
 
-状态：本地测试版，验收见 [本地测试记录](docs/local-test.md)。是阶段 1 的核心交互（§0.1 `2.1` / `2.2`）。§9 的 selector 生成规则不变；本节只改变“选中哪个元素”的交互，以及 callout 在页面上的视觉表达。
+状态：0.0.1 已实现 §16.9 的最小版。元素拾取是阶段 1 的核心交互（§0.1 `2.1` / `2.2`）。§9 的 selector 生成规则不变；本节只改变“选中哪个元素”的交互，以及 callout 在页面上的视觉表达。
 
 ### 16.1 目标
 
@@ -991,7 +991,7 @@ else drawCallout(ann);                   // 原来的点状 callout
 
 ## 17. 元素对与测量（2.7 / 2.8）
 
-状态：设计稿。发布前补规格的两项，此节即规格。
+状态：0.0.1 已实现。
 
 ### 17.1 要解决什么
 
