@@ -119,6 +119,8 @@ try {
     await page.waitForFunction(() => scrollY > 0);
     await inject();
     await host.getByRole('button', { name: '退出标注' }).waitFor();
+    await host.getByRole('button', { name: '退出标注' }).click();
+    await host.waitFor({ state: 'detached' });
     await page.reload();
     await host.waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);
@@ -237,7 +239,8 @@ try {
         assert.deepEqual([zipImage.width, zipImage.height], [looseImage.width, looseImage.height]);
         assert.match(execFileSync('unzip', ['-p', zip, 'changes.md'], { encoding: 'utf8' }), /Move the first card/);
         await page.reload();
-        if (!await host.count()) await inject();
+        if (['04', '05', '06', '07'].includes(process.env.ANNOTOAI_STAGE)) await inject();
+        else await button('设置').waitFor();
         await button('设置').click();
         assert.equal(await host.getByRole('radio', { name: 'ZIP' }).getAttribute('aria-checked'), 'true');
         return { looseBytes, looseMs, zipBytes: (await readFile(zip)).length, zipMs };
@@ -249,6 +252,7 @@ try {
         await button('设置').click();
         await button('本页标注列表').click();
         await host.getByRole('region', { name: '本页标注列表' }).waitFor();
+        if (!['05', '06', '07'].includes(process.env.ANNOTOAI_STAGE)) await button('清空本页').click();
         assert.equal(await host.getByRole('region', { name: '设置' }).count(), 0);
         await page.mouse.click(580, 360);
         await host.getByRole('region', { name: '本页标注列表' }).waitFor({ state: 'detached' });
@@ -440,6 +444,56 @@ try {
         assert.match(await host.getByText('Keep this card', { exact: false }).first().innerText(), /^①/);
         await button('退出标注').click();
         return { sameTargetMoves: 100, sameTargetRectReads: reads, gapCssPx: normal.items[0].relation.gap.x };
+      });
+    }
+    if (!['02', '03', '04', '05', '06', '07'].includes(process.env.ANNOTOAI_STAGE)) {
+      await check('active navigation resumes, URL drafts restore, and copy-all pastes one current-page PNG', async () => {
+        await worker.evaluate(() => chrome.storage.local.get(null).then(data => chrome.storage.local.remove(Object.keys(data).filter(key => key.startsWith('draft:')))));
+        await page.goto(origin + '/a');
+        await inject();
+        await button('编号').click();
+        await move('.card', true);
+        await note('First page draft');
+        await page.goto(origin + '/b');
+        await button('编号').click();
+        await move('.card', true);
+        await note('Second page draft');
+        await page.evaluate(() => history.pushState({}, '', '/virtual'));
+        await button('本页标注列表').click();
+        await host.getByText('本页还没有标注。').waitFor();
+        await page.evaluate(() => history.back());
+        await button('本页标注列表').click();
+        await host.getByText('Second page draft', { exact: false }).first().waitFor();
+        await page.goto(origin + '/a');
+        await button('本页标注列表').click();
+        await host.getByText('First page draft', { exact: false }).first().waitFor();
+        await page.keyboard.press('Escape');
+        const inactive = await context.newPage();
+        await inactive.goto(origin + '/untouched', { waitUntil: 'domcontentloaded' });
+        assert.equal(await inactive.locator('#annotoai').count(), 0);
+        await inactive.close();
+        await page.bringToFront();
+        await worker.evaluate(() => {
+          const original = chrome.tabs.captureVisibleTab;
+          globalThis.copyCaptures = 0;
+          globalThis.restoreCapture = () => { chrome.tabs.captureVisibleTab = original; };
+          chrome.tabs.captureVisibleTab = (...args) => { globalThis.copyCaptures++; return original(...args); };
+        });
+        await button('复制全部').click();
+        await host.getByText('已复制图片和文字').waitFor();
+        const calls = await worker.evaluate(() => { globalThis.restoreCapture(); return globalThis.copyCaptures; });
+        assert.equal(calls, 1);
+        await button('退出标注').click();
+        const items = await paste();
+        assert.equal(items.filter(item => item.type === 'image/png').length, 1);
+        const text = items.find(item => item.type === 'text/plain').text;
+        assert.match(text, /## 1\.[\s\S]*① First page draft[\s\S]*## 2\.[\s\S]*① Second page draft/);
+        assert.match(text, /其余页面的截图需逐页/);
+        assert.ok(text.includes(`随附截图来自 ${origin}/a`));
+        const urls = await worker.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).filter(key => key.startsWith('draft:')));
+        assert.equal(urls.length, 2);
+        await writeFile(resolve(out, 'copy-all.md'), text);
+        return { drafts: urls.length, captures: calls, pastedBytes: Buffer.byteLength(text) };
       });
     }
     await check('long document uses viewport bitmap and document coordinates', async () => {

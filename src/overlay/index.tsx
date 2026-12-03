@@ -8,36 +8,44 @@ import { measure } from '../shared/relation';
 import { History } from '../shared/history';
 import { bundleFiles } from '../shared/download';
 import { defaults, readSettings, type Settings } from '../shared/settings';
+import { allDrafts, readDraft, writeDraft } from '../shared/drafts';
 import { environment } from '../shared/env';
-import { markdown, pageExport } from '../shared/export';
+import { markdown, pageExport, pagesMarkdown } from '../shared/export';
 import { checkPixelBytes, fitPng } from '../shared/capture';
 import { copyBundle, writeText, type ExportBundle } from '../shared/clipboard';
 import { send, type Capture } from '../shared/messages';
 import { anchor, documentRect, elementAt, pickRect, resolveAnnotations } from '../shared/selector';
 
 let close: (() => void) | undefined;
-let items: Annotation[] = [];
+const initialized = Symbol.for('annotoai.content.initialized');
 
-function toggle() {
-  if (close) return close();
+function open() {
+  if (close) return;
   const host = document.createElement('div');
   host.id = 'annotoai';
   host.style.cssText = 'all:initial!important;position:absolute!important;top:0!important;left:0!important;z-index:2147483647!important;pointer-events:none!important';
   const shadow = host.attachShadow({ mode: 'open' });
-  const style = document.createElement('style');
-  style.textContent = magpie + layout;
+  const style = new CSSStyleSheet();
+  style.replaceSync(magpie + layout);
+  shadow.adoptedStyleSheets = [style];
   const content = document.createElement('div');
   const theme = matchMedia('(prefers-color-scheme: dark)');
   content.dataset.theme = theme.matches ? 'dark' : 'light';
   content.className = 'ui';
   content.dataset.font = 'system';
-  shadow.append(style);
   document.documentElement.append(host);
   const surface = makeCanvas(shadow);
   shadow.append(content);
   const root = createRoot(content);
   const listeners = new AbortController();
   const { signal } = listeners;
+  let items: Annotation[] = [];
+  let route = location.href;
+  let revision: string | undefined;
+  let loading = true;
+  let restoreRequest = 0;
+  let writes: Promise<unknown> = Promise.resolve();
+  let zoom = 1;
   let tool: Tool = 'select';
   let selected: string | undefined;
   let editing: Comment | null = null;
@@ -59,7 +67,7 @@ function toggle() {
 
   function refresh() {
     root.render(<App tool={tool} choose={choose} editing={editing} finishNote={finishNote} exit={exit}
-      copy={copy} copyText={fallbackText ? copyText : null} busy={busy} status={status} save={save} settings={settings} setFormat={setFormat}
+      copy={() => copy(false)} copyAll={() => copy(true)} copyText={fallbackText ? copyText : null} busy={busy || loading} status={status} save={save} settings={settings} setFormat={setFormat}
       panel={panel} togglePanel={togglePanel} items={items} canUndo={history.canUndo} canRedo={history.canRedo}
       undo={() => replay('undo')} redo={() => replay('redo')} locate={focusItem} remove={remove} clear={() => commit([])} />);
   }
@@ -91,27 +99,41 @@ function toggle() {
     const mode = surface.mode;
     capturing = true;
     content.style.visibility = 'hidden';
-    surface.canvas.style.pointerEvents = 'none';
     surface.paint(annotations);
+    const viewport = viewportSignature();
     try {
       await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
       const { png, zoom } = await send<Capture>({ type: 'capture' });
-      if (signal.aborted || page.url !== location.href) throw new Error('截图已取消：页面已改变');
+      if (signal.aborted || page.url !== location.href || viewportSignature() !== viewport) {
+        throw new Error('截图已取消：页面或视口已改变');
+      }
       const data = pageExport(page, environment(mode, zoom), annotations);
       return { data, png: await fitPng(png), text: markdown(data) };
     } finally {
       capturing = false;
-      surface.canvas.style.removeProperty('pointer-events');
       content.style.removeProperty('visibility');
       paint();
     }
   }
 
-  function copy() {
-    if (busy || editing) return;
+  function viewportSignature() {
+    return [scrollX, scrollY, innerWidth, innerHeight, devicePixelRatio].join(':');
+  }
+
+  async function collectAll() {
+    const [current, drafts] = await Promise.all([collect(), writes.then(allDrafts)]);
+    const pages = drafts.map(draft => draft.url === current.data.page.url
+      ? current.data
+      : pageExport({ url: draft.url, title: draft.title, capturedAt: draft.updatedAt }, draft.env, draft.items));
+    if (!pages.length) pages.push(current.data);
+    return { ...current, text: pagesMarkdown(pages, current.data.page.url) };
+  }
+
+  function copy(all: boolean) {
+    if (busy || editing || loading) return;
     busy = true;
     status = fallbackText = '';
-    const bundle = collect();
+    const bundle = all ? collectAll() : collect();
     const write = copyBundle(bundle);
     refresh();
     void Promise.allSettled([bundle, write]).then(async ([capture, clipboard]) => {
@@ -150,7 +172,7 @@ function toggle() {
   }
 
   function save() {
-    if (busy || editing) return;
+    if (busy || editing || loading) return;
     busy = true;
     status = fallbackText = '';
     const format = settings.format;
@@ -214,7 +236,7 @@ function toggle() {
   }
 
   function badge(active = true) {
-    void send({ type: 'badge', active, count: items.length }).catch(() => {
+    void send<number>({ type: 'badge', active, count: items.length }).then(value => { zoom = value; }, () => {
       if (!signal.aborted && !chrome.runtime?.id) {
         status = '扩展已更新，请刷新此页后重新开启标注';
         refresh();
@@ -224,6 +246,15 @@ function toggle() {
 
   function replace(next: Annotation[]) {
     items = next;
+    const draft = {
+      url: route, title: document.title || location.hostname, revision: newId(),
+      updatedAt: new Date().toISOString(), env: environment(surface.mode, zoom), items,
+    };
+    revision = items.length ? draft.revision : undefined;
+    writes = writeDraft(draft).catch(error => {
+      status = '草稿未保存。' + errorText(error);
+      if (!signal.aborted) refresh();
+    });
     if (!items.some(item => item.id === selected)) selected = undefined;
     badge();
     refresh();
@@ -231,6 +262,7 @@ function toggle() {
   }
 
   function commit(next: Annotation[]) {
+    if (loading || busy) return;
     history.push(items);
     replace(next);
   }
@@ -256,7 +288,7 @@ function toggle() {
   const clientPoint = (event: PointerEvent): Point => ({ x: event.clientX, y: event.clientY });
   const canvas = surface.canvas;
   canvas.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || editing || busy) return;
+    if (event.button !== 0 || editing || busy || loading) return;
     if (!chrome.runtime?.id) {
       status = '扩展已更新，请刷新此页后重新开启标注';
       refresh();
@@ -351,7 +383,7 @@ function toggle() {
       else if (selected) { selected = undefined; paint(); }
       else if (tool !== 'select') choose('select');
       else exit();
-    } else if (!editing && !busy && !(event.composedPath()[0] instanceof HTMLInputElement)) {
+    } else if (!editing && !busy && !loading && !(event.composedPath()[0] instanceof HTMLInputElement)) {
       if ((event.key === 'Delete' || event.key === 'Backspace') && selected) {
         event.preventDefault();
         remove(selected);
@@ -364,6 +396,50 @@ function toggle() {
   function makePair(a: Anchor, b: Anchor, id: string): Pair {
     return { id, type: 'pair', a, b, relation: measure(a.rect, b.rect, new Date().toISOString(), a.bbox || b.bbox), note: '' };
   }
+  async function restore(url: string) {
+    const request = ++restoreRequest;
+    const previous = revision;
+    try {
+      await writes;
+      const draft = await readDraft(url);
+      if (signal.aborted || request !== restoreRequest || route !== url || location.href !== url || revision !== previous) return;
+      if (draft?.revision !== revision || loading) {
+        items = draft?.items ?? [];
+        revision = draft?.revision;
+        history = new History();
+        choose('select');
+        badge();
+      }
+    } catch (error) {
+      if (!signal.aborted) status = errorText(error);
+    } finally {
+      if (!signal.aborted && request === restoreRequest && route === url) {
+        loading = false;
+        refresh();
+      }
+    }
+  }
+
+  function syncRoute() {
+    if (location.href === route) return;
+    route = location.href;
+    loading = true;
+    items = [];
+    revision = undefined;
+    drag = moving = undefined;
+    status = fallbackText = '';
+    choose('select');
+    void restore(route);
+  }
+
+  if ('navigation' in window && window.navigation instanceof EventTarget) {
+    window.navigation.addEventListener('currententrychange', syncRoute, { signal });
+  }
+  window.addEventListener('popstate', syncRoute, { signal });
+  window.addEventListener('hashchange', syncRoute, { signal });
+  window.addEventListener('focus', () => { if (!editing && !busy) void restore(route); }, { signal });
+  window.addEventListener('pageshow', () => { syncRoute(); void restore(route); }, { signal });
+
   window.addEventListener('resize', () => { surface.resize(); paint(); }, { signal });
   window.addEventListener('scroll', () => {
     hover = pendingHover = undefined;
@@ -376,7 +452,7 @@ function toggle() {
   observer.observe(document.documentElement);
   signal.addEventListener('abort', () => observer.disconnect(), { once: true });
   close = exit;
-  badge();
+  void restore(route);
   void chrome.storage.local.get('settings').then(({ settings: value }) => {
     settings = readSettings(value);
     if (!signal.aborted) refresh();
@@ -385,10 +461,17 @@ function toggle() {
   paint();
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, respond) => {
-  if (message?.type === 'toggle') {
-    toggle();
-    respond(true);
-  }
-});
-toggle();
+if (!Reflect.get(globalThis, initialized)) {
+  Reflect.set(globalThis, initialized, true);
+  chrome.runtime.onMessage.addListener((message, _sender, respond) => {
+    if (message?.type === 'toggle') {
+      if (close) close();
+      else open();
+      respond(!!close);
+    } else if (message?.type === 'activate') {
+      open();
+      respond(!!close);
+    }
+  });
+  open();
+}

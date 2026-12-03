@@ -59,3 +59,20 @@ export function markdown(data: PageExport) {
 export function json(data: PageExport) {
   return JSON.stringify({ schema, ...data }, null, 2) + '\n';
 }
+
+export function pagesMarkdown(pages: PageExport[], currentScreenshot?: string) {
+  return [
+    `# AnnoToAI — Change Requests (${pages.length} pages)`, '',
+    ...pages.flatMap((data, index) => [
+      `## ${index + 1}. ${oneLine(data.page.title)}`,
+      `**URL:** ${data.page.url}`,
+      `**Captured:** ${data.page.capturedAt}`,
+      ...(!currentScreenshot ? [`**截图:** ${data.image}`] : []),
+      ...(data.env.mode === 'viewport' ? ['**Mode:** viewport'] : []),
+      '', ...itemLines(data),
+    ]),
+    ...(currentScreenshot ? [
+      '---', '', `*随附截图来自 ${currentScreenshot}。其余页面的截图需逐页「复制本页」获取。*`, '',
+    ] : []),
+  ].join('\n');
+}

@@ -8,28 +8,51 @@ function supported(url: string | undefined) {
   return !!url && /^https?:\/\//.test(url) && !/^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore)(?:[/?#]|$)/.test(url);
 }
 
-async function toggle(tab: chrome.tabs.Tab) {
-  const id = tab.id;
-  if (id === undefined || !supported(tab.url)) return;
-  const next = (actions.get(id) ?? Promise.resolve()).then(async () => {
-    try {
-      await chrome.tabs.sendMessage(id, { type: 'toggle' }, { frameId: 0 });
-    } catch {
-      await chrome.scripting.executeScript({ target: { tabId: id }, files: ['content.js'] });
-    }
-  }).catch(() => {
+function sessionKey(id: number) {
+  return 'active:' + id;
+}
+
+function inTab(id: number, task: () => Promise<void>) {
+  const next = (actions.get(id) ?? Promise.resolve()).then(task).catch(() => {
     // Navigation and restricted documents can reject injection.
   });
   actions.set(id, next);
-  await next;
-  if (actions.get(id) === next) actions.delete(id);
+  void next.then(() => { if (actions.get(id) === next) actions.delete(id); });
 }
 
-chrome.action.onClicked.addListener(tab => void toggle(tab));
-chrome.commands.onCommand.addListener((command, tab) => {
-  if (command === 'toggle' && tab) void toggle(tab);
-});
+async function switchOverlay(id: number, type: 'toggle' | 'activate') {
+  try {
+    return await chrome.tabs.sendMessage(id, { type }, { frameId: 0 }) === true;
+  } catch {
+    await chrome.scripting.executeScript({ target: { tabId: id }, files: ['content.js'] });
+    return true;
+  }
+}
 
+function toggle(tab: chrome.tabs.Tab) {
+  const id = tab.id;
+  if (id === undefined || !supported(tab.url)) return;
+  inTab(id, async () => {
+    const active = await switchOverlay(id, 'toggle');
+    if (active) await chrome.storage.session.set({ [sessionKey(id)]: true });
+    else await chrome.storage.session.remove(sessionKey(id));
+  });
+}
+
+chrome.action.onClicked.addListener(toggle);
+chrome.commands.onCommand.addListener((command, tab) => {
+  if (command === 'toggle' && tab) toggle(tab);
+});
+chrome.tabs.onUpdated.addListener((id, info, tab) => {
+  if (info.status !== 'complete' || !supported(tab.url)) return;
+  inTab(id, async () => {
+    const key = sessionKey(id);
+    if ((await chrome.storage.session.get(key))[key]) await switchOverlay(id, 'activate');
+  });
+});
+chrome.tabs.onRemoved.addListener(id => {
+  inTab(id, () => chrome.storage.session.remove(sessionKey(id)));
+});
 
 async function capture(sender: chrome.runtime.MessageSender): Promise<Capture> {
   const { id, windowId } = sender.tab ?? {};
@@ -75,11 +98,15 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message?.type === 'capture') respondTo(capture(sender), respond);
   else if (message?.type === 'badge' && sender.tab?.id !== undefined && typeof message.count === 'number') {
     const tabId = sender.tab.id;
-    const text = message.active ? String(message.count) : '';
+    const active = message.active === true;
+    const text = active ? String(message.count) : '';
+    const key = sessionKey(tabId);
     respondTo(Promise.all([
       chrome.action.setBadgeText({ tabId, text }),
       chrome.action.setBadgeBackgroundColor({ tabId, color: '#a51f32' }),
-    ]), respond);
+      active ? chrome.storage.session.set({ [key]: true }) : chrome.storage.session.remove(key),
+      chrome.tabs.getZoom(tabId),
+    ]).then(results => results[3]), respond);
   }
   else if (isSaveRequest(message)) respondTo(downloadFiles(message), respond);
   else return;

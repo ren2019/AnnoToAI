@@ -1,5 +1,5 @@
 import { Badge, Button, Input, RadioGroup, RadioGroupItem, Separator } from '@magpie-ui/react';
-import { ArrowLeftRight, ArrowUpRight, Copy, Download, Hash, Menu, MousePointer2, Redo2, Square, Type, Undo2, X } from 'lucide-react';
+import { ArrowLeftRight, ArrowUpRight, Copy, CopyPlus, Download, Hash, Menu, MousePointer2, Redo2, Square, Type, Undo2, X } from 'lucide-react';
 
 import { marker, numbered, type Annotation, type Comment } from '../shared/annotations';
 import type { Settings } from '../shared/settings';
@@ -21,6 +21,7 @@ type Props = {
   finishNote: (value: string | null) => void;
   exit: () => void;
   copy: () => void;
+  copyAll: () => void;
   copyText: (() => void) | null;
   busy: boolean;
   status: string;
@@ -90,6 +91,9 @@ export function App(props: Props) {
       <Separator decorative orientation="vertical" />
       <Button variant="secondary" size="sm" aria-label="复制本页" title="复制本页" disabled={busy} onClick={copy}>
         <Copy size={16} /><span className="action-text">复制本页</span>
+      </Button>
+      <Button variant="secondary" size="sm" aria-label="复制全部" title="复制全部" disabled={busy} onClick={props.copyAll}>
+        <CopyPlus size={16} /><span className="action-text">复制全部</span>
       </Button>
       <Button variant="secondary" size="sm" aria-label="另存" title="另存" disabled={busy} onClick={save}>
         <Download size={16} /><span className="action-text">另存</span>
