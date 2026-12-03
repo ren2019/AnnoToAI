@@ -1,4 +1,5 @@
 import { marker, numbered, type Annotation } from './annotations.ts';
+import { alignmentText, relationText } from './relation.ts';
 import type { Environment } from './env';
 
 export const schema = 'annotoai/1';
@@ -6,10 +7,12 @@ export type Page = { title: string; url: string; capturedAt: string };
 export type PageExport = ReturnType<typeof pageExport>;
 
 export function pageExport(page: Page, env: Environment, annotations: Annotation[], image = 'shot.png') {
-  return { page, env, items: numbered(annotations).map(({ id: _, at, ...item }) => ({
-    ...item,
-    point: at,
-  })), image };
+  return { page, env, items: numbered(annotations).map(item => {
+    const { n, type, note } = item;
+    return type === 'pair'
+      ? { n, type, note, a: item.a, b: item.b, relation: item.relation }
+      : { n, type, note, point: item.at, target: item.target };
+  }), image };
 }
 
 function oneLine(value: string) {
@@ -17,15 +20,30 @@ function oneLine(value: string) {
 }
 
 export function itemLines(data: PageExport) {
-  return data.items.flatMap(item => [
-    `${marker(item.n)} ${oneLine(item.note) || '（无备注）'}`,
-    ...(item.target ? [
-      `   Element: ${oneLine(item.target.path)}`,
-      `   Selector: \`${item.target.selector.replaceAll('`', '\\`')}\``,
-      `   Text: ${JSON.stringify(item.target.text)}`,
-    ] : []),
-    '',
-  ]);
+  return data.items.flatMap(item => {
+    const title = `${item.n === null ? '-' : marker(item.n)} ${oneLine(item.note) || '（无备注）'}`;
+    if (item.type === 'pair') {
+      const descriptions = [relationText(item.relation), ...alignmentText(item.relation)];
+      if (item.relation.contains) descriptions.push('包含关系');
+      return [
+        title,
+        `   A: ${item.a.selector} （${oneLine(item.a.text || item.a.path)}）`,
+        `   B: ${item.b.selector} （${oneLine(item.b.text || item.b.path)}）`,
+        `   关系: ${descriptions.join('；')}`,
+        ...(item.relation.stale ? ['   Stale: true'] : []),
+        '',
+      ];
+    }
+    return [
+      title,
+      ...(item.target ? [
+        `   Element: ${oneLine(item.target.path)}`,
+        `   Selector: \`${item.target.selector.replaceAll('`', '\`')}\``,
+        `   Text: ${JSON.stringify(item.target.text)}`,
+      ] : []),
+      '',
+    ];
+  });
 }
 
 export function markdown(data: PageExport) {

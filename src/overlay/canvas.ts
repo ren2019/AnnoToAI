@@ -1,5 +1,6 @@
-import { bounds, contains, isNote, marker, numbered, shift, type Annotation, type Point, type Rect } from '../shared/annotations';
+import { bounds, contains, isNote, marker, numbered, shift, type Annotation, type Point, type Rect, type Pair } from '../shared/annotations';
 
+import { drawFirst, drawPair, pairBounds, pairLabel, pairTitle } from './pair-ink';
 import { maxPixelBytes } from '../shared/capture';
 
 export const color = '#e8404a';
@@ -34,7 +35,7 @@ export function outline(ctx: CanvasRenderingContext2D, r: Rect) {
 
 const labelFont = '600 14px system-ui';
 
-function labelWidth(ctx: CanvasRenderingContext2D, text: string) {
+export function labelWidth(ctx: CanvasRenderingContext2D, text: string) {
   ctx.font = labelFont;
   return Math.min(320, Math.ceil(ctx.measureText(text).width) + 14);
 }
@@ -61,6 +62,7 @@ export function noteAt(item: Extract<Annotation, { at: Point }>): Point {
 }
 
 export function boundsOf(item: Annotation): Rect {
+  if (item.type === 'pair') return pairBounds(item);
   if (isNote(item)) return item.type === 'callout' && item.target ? item.target.rect : { ...item.at, w: 0, h: 0 };
   return bounds(item.from, item.to);
 }
@@ -68,6 +70,13 @@ export function boundsOf(item: Annotation): Rect {
 export function hit(ctx: CanvasRenderingContext2D, items: Annotation[], point: Point) {
   const numbers = new Map(numbered(items).map(item => [item.id, item.n]));
   return items.findLast(item => {
+    if (item.type === 'pair') {
+      const text = pairTitle(item, marker(numbers.get(item.id) ?? 1));
+      const width = labelWidth(ctx, text);
+      const at = pairLabel(item, width);
+      return contains({ ...at, y: at.y - 12, w: width, h: 24 }, point, 4)
+        || contains(item.a.rect, point, 5) || contains(item.b.rect, point, 5);
+    }
     if (isNote(item)) {
       const at = noteAt(item);
       const text = item.type === 'text' ? item.note : [marker(numbers.get(item.id) ?? 1), item.note].filter(Boolean).join(' ');
@@ -103,7 +112,7 @@ export function makeCanvas(shadow: ShadowRoot) {
     canvas.dataset.mode = mode;
   }
 
-  function paint(items: Annotation[], preview?: Annotation, hover?: Rect, selected?: string) {
+  function paint(items: Annotation[], preview?: Annotation, hover?: Rect, selected?: string, relationship?: { first: Rect; preview?: Pair }) {
     ctx.resetTransform();
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(canvas.width / size.width, 0, 0, canvas.height / size.height, 0, 0);
@@ -116,7 +125,9 @@ export function makeCanvas(shadow: ShadowRoot) {
       ? items.map(item => item.id === preview.id ? preview : item)
       : [...items, preview]) : items;
     for (const item of ink) {
-      if (isNote(item)) {
+      if (item.type === 'pair') {
+        drawPair(ctx, item, marker(numbers.get(item.id) ?? 1));
+      } else if (isNote(item)) {
         if (item.type === 'callout' && item.target) outline(ctx, item.target.rect);
         const n = numbers.get(item.id) ?? 1;
         label(ctx, noteAt(item), item.type === 'text' ? item.note : [marker(n), item.note].filter(Boolean).join(' '));
@@ -137,6 +148,8 @@ export function makeCanvas(shadow: ShadowRoot) {
         ctx.restore();
       }
     }
+    if (relationship?.preview) drawPair(ctx, relationship.preview, '');
+    else if (relationship) drawFirst(ctx, relationship.first);
     if (hover) {
       ctx.fillStyle = 'rgb(232 64 74 / 13%)';
       ctx.fillRect(hover.x, hover.y, hover.w, hover.h);

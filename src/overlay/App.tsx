@@ -1,7 +1,7 @@
 import { Badge, Button, Input, RadioGroup, RadioGroupItem, Separator } from '@magpie-ui/react';
-import { ArrowUpRight, Copy, Download, Hash, Menu, MousePointer2, Redo2, Square, Type, Undo2, X } from 'lucide-react';
+import { ArrowLeftRight, ArrowUpRight, Copy, Download, Hash, Menu, MousePointer2, Redo2, Square, Type, Undo2, X } from 'lucide-react';
 
-import { marker, numbered, type Annotation, type Note } from '../shared/annotations';
+import { marker, numbered, type Annotation, type Comment } from '../shared/annotations';
 import type { Settings } from '../shared/settings';
 
 const tools = [
@@ -10,13 +10,14 @@ const tools = [
   { id: 'arrow', label: '箭头', icon: ArrowUpRight },
   { id: 'callout', label: '编号', icon: Hash },
   { id: 'text', label: '文字', icon: Type },
+  { id: 'pair', label: '关系', icon: ArrowLeftRight, tip: '关系：先点一个，再点另一个' },
 ] as const;
 export type Tool = typeof tools[number]['id'];
 
 type Props = {
   tool: Tool;
   choose: (tool: Tool) => void;
-  editing: Note | null;
+  editing: Comment | null;
   finishNote: (value: string | null) => void;
   exit: () => void;
   copy: () => void;
@@ -38,7 +39,7 @@ type Props = {
   clear: () => void;
 };
 
-const itemNames = { rect: '矩形', arrow: '箭头', callout: '编号', text: '文字' };
+const itemNames = { rect: '矩形', arrow: '箭头', callout: '编号', text: '文字', pair: '关系' };
 
 export function App(props: Props) {
   const { tool, choose, editing, finishNote, exit, copy, busy, status, save, settings, setFormat, panel, togglePanel } = props;
@@ -81,8 +82,8 @@ export function App(props: Props) {
       </RadioGroup>
     </section>}
     <div className="toolbar" role="toolbar" aria-label="AnnoToAI 标注工具">
-      {tools.map(({ id, label, icon: Icon }) =>
-        <Button key={id} variant="ghost" size="icon" aria-label={label} title={label} aria-pressed={tool === id}
+      {tools.map(({ id, label, icon: Icon, ...display }) =>
+        <Button key={id} variant="ghost" size="icon" aria-label={label} title={'tip' in display ? display.tip : label} aria-pressed={tool === id}
           onClick={() => choose(id)}><Icon size={18} /></Button>)}
       <Button size="icon" variant="ghost" aria-label="撤销" title="撤销" disabled={busy || !props.canUndo} onClick={props.undo}><Undo2 size={16} /></Button>
       <Button size="icon" variant="ghost" aria-label="重做" title="重做" disabled={busy || !props.canRedo} onClick={props.redo}><Redo2 size={16} /></Button>

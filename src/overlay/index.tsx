@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { App, type Tool } from './App';
 import { boundsOf, makeCanvas, hit } from './canvas';
 import layout from './overlay.css?inline';
-import { isNote, moved, newId, type Annotation, type Note, type Point, type Rect } from '../shared/annotations';
+import { isComment, moved, newId, type Anchor, type Annotation, type Comment, type Pair, type Point, type Rect } from '../shared/annotations';
+import { measure } from '../shared/relation';
 import { History } from '../shared/history';
 import { bundleFiles } from '../shared/download';
 import { defaults, readSettings, type Settings } from '../shared/settings';
@@ -12,7 +13,7 @@ import { markdown, pageExport } from '../shared/export';
 import { checkPixelBytes, fitPng } from '../shared/capture';
 import { copyBundle, writeText, type ExportBundle } from '../shared/clipboard';
 import { send, type Capture } from '../shared/messages';
-import { anchor, documentRect, elementAt, pickRect } from '../shared/selector';
+import { anchor, documentRect, elementAt, pickRect, resolveAnnotations } from '../shared/selector';
 
 let close: (() => void) | undefined;
 let items: Annotation[] = [];
@@ -39,7 +40,9 @@ function toggle() {
   const { signal } = listeners;
   let tool: Tool = 'select';
   let selected: string | undefined;
-  let editing: Note | null = null;
+  let editing: Comment | null = null;
+  let first: { element: Element; anchor: Anchor } | null = null;
+  let pairPreview: Pair | undefined;
   let drag: Annotation | undefined;
   let moving: { item: Annotation; from: Point } | undefined;
   let history = new History();
@@ -72,16 +75,19 @@ function toggle() {
         if (candidate === hovered && !drag) return;
         hovered = candidate;
         const rect = pickRect(candidate);
-        hover = rect ? documentRect(rect) : undefined;
+        hover = rect && tool === 'callout' ? documentRect(rect) : undefined;
+        pairPreview = first && candidate && candidate !== first.element && rect
+          ? makePair(first.anchor, anchor(candidate, rect), 'preview')
+          : undefined;
       }
-      surface.paint(items, drag, hover, selected);
+      surface.paint(items, drag, hover, selected, first ? { first: first.anchor.rect, preview: pairPreview } : undefined);
     });
   }
 
   async function collect(): Promise<ExportBundle> {
     checkPixelBytes(innerWidth * devicePixelRatio, innerHeight * devicePixelRatio);
-    const annotations = items;
     const page = { title: document.title || location.hostname, url: location.href, capturedAt: new Date().toISOString() };
+    const annotations = resolveAnnotations(items, page.capturedAt);
     const mode = surface.mode;
     capturing = true;
     content.style.visibility = 'hidden';
@@ -176,6 +182,8 @@ function toggle() {
     tool = next;
     selected = undefined;
     editing = null;
+    first = null;
+    pairPreview = undefined;
     hover = undefined;
     hovered = null;
     pendingHover = undefined;
@@ -271,6 +279,20 @@ function toggle() {
         moving = { item, from: point };
         canvas.setPointerCapture(event.pointerId);
       }
+    } else if (tool === 'pair') {
+      const element = elementAt(canvas, clientPoint(event));
+      const rect = pickRect(element);
+      if (!element || !rect) {
+        first = null;
+        pairPreview = undefined;
+      } else if (!first) {
+        first = { element, anchor: anchor(element, rect) };
+      } else if (element !== first.element) {
+        editing = makePair(first.anchor, anchor(element, rect), newId());
+        first = null;
+        pairPreview = undefined;
+        refresh();
+      }
     } else {
       const element = event.altKey ? null : elementAt(canvas, clientPoint(event));
       const rect = pickRect(element);
@@ -285,13 +307,13 @@ function toggle() {
       const point = documentPoint(event);
       drag = moved(moving.item, { x: point.x - moving.from.x, y: point.y - moving.from.y });
     } else if (drag?.type === 'rect' || drag?.type === 'arrow') drag = { ...drag, to: documentPoint(event) };
-    else if (tool === 'callout' && !editing && !event.altKey) pendingHover = clientPoint(event);
+    else if ((tool === 'pair' && first) || (tool === 'callout' && !editing && !event.altKey)) pendingHover = clientPoint(event);
     else return;
     paint();
   }, { signal });
   canvas.addEventListener('pointerleave', () => {
     hovered = null;
-    hover = pendingHover = undefined;
+    hover = pendingHover = pairPreview = undefined;
     paint();
   }, { signal });
   canvas.addEventListener('pointerup', event => {
@@ -311,7 +333,7 @@ function toggle() {
   canvas.addEventListener('dblclick', event => {
     if (tool !== 'select' || editing || busy) return;
     const item = hit(surface.ctx, items, { x: event.clientX + scrollX, y: event.clientY + scrollY });
-    if (item && isNote(item)) {
+    if (item && isComment(item)) {
       editing = item;
       refresh();
     }
@@ -321,6 +343,11 @@ function toggle() {
       event.preventDefault();
       if (editing) finishNote(null);
       else if (panel) togglePanel(null);
+      else if (first) {
+        first = null;
+        pairPreview = undefined;
+        paint();
+      }
       else if (selected) { selected = undefined; paint(); }
       else if (tool !== 'select') choose('select');
       else exit();
@@ -334,11 +361,15 @@ function toggle() {
       }
     }
   }, { signal, capture: true });
+  function makePair(a: Anchor, b: Anchor, id: string): Pair {
+    return { id, type: 'pair', a, b, relation: measure(a.rect, b.rect, new Date().toISOString(), a.bbox || b.bbox), note: '' };
+  }
   window.addEventListener('resize', () => { surface.resize(); paint(); }, { signal });
   window.addEventListener('scroll', () => {
     hover = pendingHover = undefined;
     hovered = null;
-    if (surface.mode === 'viewport' || tool === 'callout') paint();
+    pairPreview = undefined;
+    if (surface.mode === 'viewport' || tool === 'callout' || tool === 'pair') paint();
   }, { signal, passive: true });
   theme.addEventListener('change', () => { content.dataset.theme = theme.matches ? 'dark' : 'light'; }, { signal });
   const observer = new ResizeObserver(() => { surface.resize(); paint(); });

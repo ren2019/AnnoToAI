@@ -3,73 +3,436 @@
   "$id": "annotoai/1",
   "title": "AnnoToAI change request",
   "allOf": [
-    { "type": "object", "required": ["schema"], "properties": { "schema": { "const": "annotoai/1" } } },
-    { "$ref": "#/definitions/pageExport" }
+    {
+      "type": "object",
+      "required": [
+        "schema"
+      ],
+      "properties": {
+        "schema": {
+          "const": "annotoai/1"
+        }
+      }
+    },
+    {
+      "$ref": "#/definitions/pageExport"
+    }
   ],
   "definitions": {
-    "positive": { "type": "number", "exclusiveMinimum": 0 },
+    "positive": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
     "point": {
-      "type": "object", "required": ["x", "y"],
-      "properties": { "x": { "type": "number" }, "y": { "type": "number" } }
+      "type": "object",
+      "required": [
+        "x",
+        "y"
+      ],
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      }
     },
     "dimensions": {
-      "type": "object", "required": ["width", "height"],
-      "properties": { "width": { "$ref": "#/definitions/positive" }, "height": { "$ref": "#/definitions/positive" } }
+      "type": "object",
+      "required": [
+        "width",
+        "height"
+      ],
+      "properties": {
+        "width": {
+          "$ref": "#/definitions/positive"
+        },
+        "height": {
+          "$ref": "#/definitions/positive"
+        }
+      }
     },
     "rect": {
       "allOf": [
-        { "$ref": "#/definitions/point" },
         {
-          "type": "object", "required": ["w", "h"],
-          "properties": { "w": { "type": "number", "minimum": 0 }, "h": { "type": "number", "minimum": 0 } }
+          "$ref": "#/definitions/point"
+        },
+        {
+          "type": "object",
+          "required": [
+            "w",
+            "h"
+          ],
+          "properties": {
+            "w": {
+              "type": "number",
+              "minimum": 0
+            },
+            "h": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
         }
       ]
     },
     "anchor": {
-      "type": "object", "required": ["selector", "path", "text", "rect", "tag"],
+      "type": "object",
+      "required": [
+        "selector",
+        "path",
+        "text",
+        "rect",
+        "tag"
+      ],
       "properties": {
-        "selector": { "type": "string" }, "path": { "type": "string" },
-        "text": { "type": "string", "maxLength": 60 }, "rect": { "$ref": "#/definitions/rect" },
-        "tag": { "type": "string" }, "bbox": { "const": true }
+        "selector": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "rect": {
+          "$ref": "#/definitions/rect"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "bbox": {
+          "const": true
+        }
       }
     },
     "note": {
-      "type": "object", "required": ["n", "type", "note", "point", "target"],
+      "type": "object",
+      "required": [
+        "n",
+        "type",
+        "note",
+        "point",
+        "target"
+      ],
       "properties": {
-        "n": { "type": "integer", "minimum": 1 }, "type": { "enum": ["callout", "text"] },
-        "note": { "type": "string" }, "point": { "$ref": "#/definitions/point" },
-        "target": { "anyOf": [{ "$ref": "#/definitions/anchor" }, { "type": "null" }] }
-      }
+        "n": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "type": {
+          "enum": [
+            "callout",
+            "text"
+          ]
+        },
+        "note": {
+          "type": "string"
+        },
+        "point": {
+          "$ref": "#/definitions/point"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/anchor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "text"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "n": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "n": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      ]
     },
     "env": {
       "type": "object",
-      "required": ["engine", "browser", "os", "dpr", "zoom", "viewport", "document", "scrollX", "scrollY", "mode", "extensionVersion"],
+      "required": [
+        "engine",
+        "browser",
+        "os",
+        "dpr",
+        "zoom",
+        "viewport",
+        "document",
+        "scrollX",
+        "scrollY",
+        "mode",
+        "extensionVersion"
+      ],
       "properties": {
-        "engine": { "const": "blink" },
-        "browser": {
-          "type": "object", "required": ["name", "version"],
-          "properties": { "name": { "type": "string" }, "version": { "type": "string" } }
+        "engine": {
+          "const": "blink"
         },
-        "os": { "type": "string" }, "dpr": { "$ref": "#/definitions/positive" },
-        "zoom": { "$ref": "#/definitions/positive" },
-        "viewport": { "$ref": "#/definitions/dimensions" }, "document": { "$ref": "#/definitions/dimensions" },
-        "scrollX": { "type": "number" }, "scrollY": { "type": "number" },
-        "mode": { "enum": ["viewport", "document"] }, "extensionVersion": { "type": "string" }
+        "browser": {
+          "type": "object",
+          "required": [
+            "name",
+            "version"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          }
+        },
+        "os": {
+          "type": "string"
+        },
+        "dpr": {
+          "$ref": "#/definitions/positive"
+        },
+        "zoom": {
+          "$ref": "#/definitions/positive"
+        },
+        "viewport": {
+          "$ref": "#/definitions/dimensions"
+        },
+        "document": {
+          "$ref": "#/definitions/dimensions"
+        },
+        "scrollX": {
+          "type": "number"
+        },
+        "scrollY": {
+          "type": "number"
+        },
+        "mode": {
+          "enum": [
+            "viewport",
+            "document"
+          ]
+        },
+        "extensionVersion": {
+          "type": "string"
+        }
       }
     },
     "pageExport": {
-      "type": "object", "required": ["page", "env", "items", "image"],
+      "type": "object",
+      "required": [
+        "page",
+        "env",
+        "items",
+        "image"
+      ],
       "properties": {
         "page": {
-          "type": "object", "required": ["title", "url", "capturedAt"],
+          "type": "object",
+          "required": [
+            "title",
+            "url",
+            "capturedAt"
+          ],
           "properties": {
-            "title": { "type": "string" }, "url": { "type": "string", "pattern": "^https?://" },
-            "capturedAt": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T" }
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^https?://"
+            },
+            "capturedAt": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+            }
           }
         },
-        "env": { "$ref": "#/definitions/env" },
-        "items": { "type": "array", "items": { "$ref": "#/definitions/note" } },
-        "image": { "type": "string", "pattern": "\\.png$" }
+        "env": {
+          "$ref": "#/definitions/env"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/note"
+              },
+              {
+                "$ref": "#/definitions/pair"
+              }
+            ]
+          }
+        },
+        "image": {
+          "type": "string",
+          "pattern": "\\.png$"
+        }
+      }
+    },
+    "relation": {
+      "type": "object",
+      "required": [
+        "axis",
+        "gap",
+        "overlap",
+        "align",
+        "sizeDelta",
+        "computedAt",
+        "stale"
+      ],
+      "properties": {
+        "axis": {
+          "enum": [
+            "horizontal",
+            "vertical",
+            "diagonal",
+            "overlap"
+          ]
+        },
+        "gap": {
+          "type": "object",
+          "required": [
+            "x",
+            "y"
+          ],
+          "properties": {
+            "x": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "y": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          }
+        },
+        "overlap": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "w",
+                "h"
+              ],
+              "properties": {
+                "w": {
+                  "$ref": "#/definitions/positive"
+                },
+                "h": {
+                  "$ref": "#/definitions/positive"
+                }
+              }
+            }
+          ]
+        },
+        "align": {
+          "type": "array",
+          "maxItems": 2,
+          "items": {
+            "enum": [
+              "left",
+              "right",
+              "top",
+              "bottom",
+              "centerX",
+              "centerY"
+            ]
+          }
+        },
+        "sizeDelta": {
+          "type": "object",
+          "required": [
+            "w",
+            "h"
+          ],
+          "properties": {
+            "w": {
+              "type": "number"
+            },
+            "h": {
+              "type": "number"
+            }
+          }
+        },
+        "computedAt": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "contains": {
+          "const": true
+        },
+        "bbox": {
+          "const": true
+        }
+      }
+    },
+    "pair": {
+      "type": "object",
+      "required": [
+        "n",
+        "type",
+        "note",
+        "a",
+        "b",
+        "relation"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "pair"
+        },
+        "note": {
+          "type": "string"
+        },
+        "a": {
+          "$ref": "#/definitions/anchor"
+        },
+        "b": {
+          "$ref": "#/definitions/anchor"
+        },
+        "relation": {
+          "$ref": "#/definitions/relation"
+        }
       }
     }
   }

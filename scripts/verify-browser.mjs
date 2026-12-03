@@ -164,8 +164,7 @@ try {
       const ink = await canvas.evaluate(c => [...c.getContext('2d').getImageData(20 * devicePixelRatio, 230 * devicePixelRatio, 5, 1).data].some(Boolean));
       assert.equal(ink, true);
       await page.keyboard.press('Escape');
-      await button('选择').waitFor();
-      assert.equal(await button('选择').getAttribute('aria-pressed'), 'true');
+      await host.locator('button[aria-label="选择"][aria-pressed="true"]').waitFor();
       await page.keyboard.press('Escape');
       await host.waitFor({ state: 'detached' });
     });
@@ -377,6 +376,70 @@ try {
         await cdp.send('Emulation.clearDeviceMetricsOverride');
         await button('退出标注').click();
         return { raw, output: { width: image.width, height: image.height, bytes: bytes.length } };
+      });
+    }
+    if (!['02', '03', '04', '05', '06'].includes(process.env.ANNOTOAI_STAGE)) {
+      await check('relationship measurement, cached hover, Esc, stale target and shared numbering', async () => {
+        await page.goto(origin + '/relation');
+        await page.evaluate(() => {
+          const [a, b] = document.querySelectorAll('.card');
+          a.id = 'card-a';
+          b.id = 'card-b';
+        });
+        await inject();
+        await button('关系').click();
+        await move('#card-a', true);
+        await move('#card-a', true);
+        assert.equal(await host.getByRole('textbox').count(), 0);
+        await page.keyboard.press('Escape');
+        assert.equal(await button('关系').getAttribute('aria-pressed'), 'true');
+        await page.keyboard.press('Escape');
+        await host.locator('button[aria-label="选择"][aria-pressed="true"]').waitFor();
+        await button('关系').click();
+        await move('#card-a', true);
+        const tab = await worker.evaluate(async url => (await chrome.tabs.query({ url }))[0].id, page.url());
+        await worker.evaluate(async tabId => {
+          await chrome.scripting.executeScript({ target: { tabId }, func: () => {
+            const bounds = Element.prototype.getBoundingClientRect;
+            globalThis.pickCount = 0;
+            Element.prototype.getBoundingClientRect = function () {
+              if (this.id === 'card-b') globalThis.pickCount++;
+              return bounds.call(this);
+            };
+          }});
+        }, tab);
+        const r = await page.locator('#card-b').boundingBox();
+        for (let step = 0; step < 100; step++) await page.mouse.move(r.x + 20 + step, r.y + 25);
+        await page.screenshot({ path: resolve(out, 'relationship-preview.png') });
+        const reads = await worker.evaluate(async tabId => (await chrome.scripting.executeScript({
+          target: { tabId }, func: () => globalThis.pickCount,
+        }))[0].result, tab);
+        assert.ok(reads >= 1 && reads <= 3, `same-target reads: ${reads}`);
+        await move('#card-b', true);
+        await note('Reduce the card gap');
+        await button('编号').click();
+        await move('#card-b', true);
+        await note('Keep this card');
+        const saveJSON = async () => {
+          await button('另存').click();
+          await host.getByText('已另存 ZIP').waitFor();
+          const base = resolve(downloads, 'AnnoToAI');
+          const folder = (await readdir(base)).sort().at(-1);
+          return JSON.parse(execFileSync('unzip', ['-p', resolve(base, folder, 'pack.zip'), 'changes.json'], { encoding: 'utf8' }));
+        };
+        const normal = await saveJSON();
+        assert.deepEqual(normal.items.map(item => item.n), [1, 2]);
+        assert.equal(normal.items[0].relation.axis, 'horizontal');
+        assert.ok(Math.abs(normal.items[0].relation.gap.x - 24) <= 1);
+        await page.locator('#card-a').evaluate(element => element.remove());
+        const stale = await saveJSON();
+        assert.equal(stale.items[0].relation.stale, true);
+        assert.deepEqual(stale.items[0].a.rect, normal.items[0].a.rect);
+        await button('本页标注列表').click();
+        await button('删除 Reduce the card gap').click();
+        assert.match(await host.getByText('Keep this card', { exact: false }).first().innerText(), /^①/);
+        await button('退出标注').click();
+        return { sameTargetMoves: 100, sameTargetRectReads: reads, gapCssPx: normal.items[0].relation.gap.x };
       });
     }
     await check('long document uses viewport bitmap and document coordinates', async () => {

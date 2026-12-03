@@ -1,3 +1,5 @@
+import type { Relation } from './relation';
+
 export type Point = { x: number; y: number };
 export type Rect = Point & { w: number; h: number };
 export type Anchor = {
@@ -10,7 +12,13 @@ export type Anchor = {
 };
 export type Shape = { id: string; type: 'rect' | 'arrow'; from: Point; to: Point };
 export type Note = { id: string; type: 'callout' | 'text'; at: Point; target: Anchor | null; note: string; offset?: Point };
-export type Annotation = Shape | Note;
+export type Pair = { id: string; type: 'pair'; a: Anchor; b: Anchor; relation: Relation; note: string; offset?: Point };
+export type Comment = Note | Pair;
+export type Annotation = Shape | Comment;
+
+export function isComment(item: Annotation): item is Comment {
+  return item.type !== 'rect' && item.type !== 'arrow';
+}
 
 export function isNote(item: Annotation): item is Note {
   return item.type === 'callout' || item.type === 'text';
@@ -18,7 +26,7 @@ export function isNote(item: Annotation): item is Note {
 
 export function numbered(items: readonly Annotation[]) {
   let n = 0;
-  return items.flatMap(item => isNote(item) ? [{ ...item, n: ++n }] : []);
+  return items.flatMap(item => isComment(item) ? [{ ...item, n: item.type === 'text' ? null : ++n }] : []);
 }
 
 export function marker(n: number) {
@@ -42,6 +50,7 @@ export function shift(point: Point, delta: Point): Point {
 }
 
 export function moved(item: Annotation, delta: Point): Annotation {
+  if (item.type === 'pair') return { ...item, offset: shift(item.offset ?? { x: 0, y: 0 }, delta) };
   if (isNote(item)) return item.type === 'callout' && item.target
     ? { ...item, offset: shift(item.offset ?? { x: 0, y: 0 }, delta) }
     : { ...item, at: shift(item.at, delta) };
