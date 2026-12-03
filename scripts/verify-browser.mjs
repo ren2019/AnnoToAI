@@ -25,8 +25,10 @@ const headed = process.env.ANNOTOAI_HEADED === '1' || process.env.ANNOTOAI_NATIV
 const native = process.env.ANNOTOAI_NATIVE === '1';
 const server = createServer((request, response) => {
   response.setHeader('Content-Type', 'text/html; charset=utf-8');
-  response.end(`<!doctype html><html dir="ltr"><title>AnnoToAI Fixture</title>
-    <style>[dir] button{background:none;border:0} body{margin:0;font:16px system-ui} textarea,input{caret-color:transparent}
+  const page = request.url === '/a' ? 'Page A' : request.url === '/b' ? 'Page B' : 'AnnoToAI Fixture';
+  const paper = request.url === '/a' ? '#f5f8fc' : request.url === '/b' ? '#f6faf0' : 'white';
+  response.end(`<!doctype html><html dir="ltr"><title>${page}</title>
+    <style>[dir] button{background:none;border:0} body{margin:0;font:16px system-ui;background:${paper}} textarea,input{caret-color:transparent}
     header{position:sticky;top:0;background:#dde3f3;padding:12px;z-index:2}
     main{padding:20px;height:${request.url === '/long' ? 24000 : 3000}px}
     .cards{display:flex;gap:24px;margin:80px 0 24px}
@@ -84,9 +86,13 @@ try {
   const item = manager.locator('extensions-item').filter({ hasText: 'AnnoToAI' });
   const id = await item.getAttribute('id', { timeout: 10000 });
   if (native) {
-    await manager.evaluate(extensionId => chrome.developerPrivate.updateExtensionConfiguration({
-      extensionId, pinnedToToolbar: true,
+    await manager.evaluate(extensionId => new Promise((resolve, reject) => {
+      chrome.developerPrivate.updateExtensionConfiguration({ extensionId, pinnedToToolbar: true }, () => {
+        if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+        else resolve();
+      });
     }), id);
+    await manager.screenshot({ path: resolve(out, 'load-unpacked.png') });
   }
   const worker = await poll(async () => context.serviceWorkers().find(worker => new URL(worker.url()).host === id));
   await check('unpacked extension registered', async () => ({
@@ -592,6 +598,86 @@ try {
         await other.close();
         await button('退出标注').click();
         return { shortcuts: 'API dispatch observed, system shortcut not run' };
+      });
+    }
+    if (!['02', '03', '04', '05', '06', '07', '08', '09'].includes(process.env.ANNOTOAI_STAGE)) {
+      await check('multi-page save lists missing and outdated shots, then preserves the same four entries in files and ZIP', async () => {
+        await page.goto(origin + '/a');
+        await inject();
+        await button('本页标注列表').click();
+        const base = resolve(downloads, 'AnnoToAI');
+        const count = (await readdir(base)).length;
+        await button('另存全部').click();
+        const missing = host.getByRole('region', { name: '待补拍页面' });
+        await missing.waitFor();
+        assert.equal(await missing.getByText('尚未采集', { exact: false }).count(), 2);
+        assert.equal((await readdir(base)).length, count);
+        await page.keyboard.press('Escape');
+        await button('本页标注列表').click();
+        await button('采集本页截图').click();
+        await host.getByText('已采集本页截图', { exact: true }).waitFor();
+        await page.goto(origin + '/b');
+        await button('本页标注列表').click();
+        await button('采集本页截图').click();
+        await host.getByText('已采集本页截图', { exact: true }).waitFor();
+        await button('选择').click();
+        await page.mouse.dblclick(60, 150);
+        await note('Second page revised');
+        await button('本页标注列表').click();
+        await button('另存全部').click();
+        await missing.waitFor();
+        assert.equal(await missing.getByRole('link', { name: 'Page B' }).count(), 1);
+        assert.equal(await missing.getByRole('link', { name: 'Page A' }).count(), 0);
+        assert.match(await missing.innerText(), /草稿已更新/);
+        assert.equal((await readdir(base)).length, count);
+        await page.screenshot({ path: resolve(out, 'needs-recapture.png') });
+        await page.keyboard.press('Escape');
+        await button('本页标注列表').click();
+        await button('采集本页截图').click();
+        await host.getByText('已采集本页截图', { exact: true }).waitFor();
+        await button('设置').click();
+        await host.getByRole('checkbox', { name: '另存后复制路径' }).check();
+        const exported = [];
+        for (const [name, feedback] of [['散文件', '已另存散文件'], ['ZIP', '已另存 ZIP']]) {
+          await host.getByRole('radio', { name }).click();
+          await button('本页标注列表').click();
+          await button('另存全部').click();
+          await host.getByText(feedback + '，已复制绝对路径', { exact: true }).waitFor();
+          await button('退出标注').click();
+          const payload = await paste();
+          const path = payload.find(item => item.type === 'text/plain').text;
+          assert.ok(path.startsWith(base + '/'));
+          exported.push(path);
+          await inject();
+          await button('设置').click();
+        }
+        const [loose, zip] = exported;
+        const names = (await readdir(loose)).sort();
+        assert.deepEqual(names, ['changes.json', 'changes.md', 'shot-01-a.png', 'shot-02-b.png']);
+        assert.match(execFileSync('unzip', ['-t', zip], { encoding: 'utf8' }), /No errors detected/);
+        assert.deepEqual(execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).trim().split('\n').sort(), names);
+        const contents = new Map();
+        for (const name of names) {
+          const files = await readFile(resolve(loose, name));
+          assert.ok(execFileSync('unzip', ['-p', zip, name], { maxBuffer: 2_100_000 }).equals(files), name);
+          contents.set(name, files);
+        }
+        const data = JSON.parse(contents.get('changes.json'));
+        assert.deepEqual(data.pages.map(item => [item.page.title, item.image, item.items[0].n, item.items[0].note]), [
+          ['Page A', 'shot-01-a.png', 1, 'First page draft'], ['Page B', 'shot-02-b.png', 1, 'Second page revised'],
+        ]);
+        const text = contents.get('changes.md').toString();
+        assert.match(text, /## 1\. Page A[\s\S]*shot-01-a\.png[\s\S]*## 2\. Page B[\s\S]*shot-02-b\.png/);
+        const bg = name => {
+          const raster = PNG.sync.read(contents.get(name));
+          const index = (raster.width + raster.width - 50) * 4 + raster.width * 4 * 300;
+          return [...raster.data.subarray(index, index + 3)];
+        };
+        assert.deepEqual(bg('shot-01-a.png'), [245, 248, 252]);
+        assert.deepEqual(bg('shot-02-b.png'), [246, 250, 240]);
+        await page.screenshot({ path: resolve(out, 'multi-save.png') });
+        await button('退出标注').click();
+        return { entries: names, files: loose, zip, imagesByteEqual: true };
       });
     }
     await check('long document uses viewport bitmap and document coordinates', async () => {

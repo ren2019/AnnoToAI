@@ -1,5 +1,6 @@
-import { json } from './export.ts';
+import { json, pagesJson, pagesMarkdown, shotFilename } from './export.ts';
 import type { ExportBundle } from './clipboard';
+import type { Shot } from './shots';
 import { storeZip } from './zip.ts';
 
 export type DownloadFile = { name: string; url: string };
@@ -20,6 +21,15 @@ export function bundleFiles({ png, data, text }: ExportBundle): DownloadFile[] {
     { name: data.image, url: png },
     { name: 'changes.md', url: dataUrl(text, 'text/markdown') },
     { name: 'changes.json', url: dataUrl(json(data), 'application/json') },
+  ];
+}
+
+export function multiFiles(shots: Shot[]): DownloadFile[] {
+  const pages = shots.map((shot, index) => ({ ...shot.data, image: shotFilename(index, shot.url) }));
+  return [
+    ...shots.map((shot, index) => ({ name: pages[index].image, url: shot.png })),
+    { name: 'changes.md', url: dataUrl(pagesMarkdown(pages), 'text/markdown') },
+    { name: 'changes.json', url: dataUrl(pagesJson(pages), 'application/json') },
   ];
 }
 

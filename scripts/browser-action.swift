@@ -14,7 +14,10 @@ func actionButton(in node: AXUIElement) -> AXUIElement? {
     if role == "AXWebArea" || role == "AXMenuBar" { return nil }
     let title = attribute(node, kAXTitleAttribute) as? String ?? ""
     let description = attribute(node, kAXDescriptionAttribute) as? String ?? ""
-    if title.hasPrefix("AnnoToAI") || description.hasPrefix("AnnoToAI") { return node }
+    if role?.contains("Button") == true && (title.hasPrefix("AnnoToAI") || description.hasPrefix("AnnoToAI")) { return node }
+    if title.contains("AnnoToAI") || description.contains("AnnoToAI") {
+        fputs("Observed \(role ?? "") \(title) \(description)\n", stderr)
+    }
     for child in attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
         if let button = actionButton(in: child) { return button }
     }

@@ -73,3 +73,9 @@
 .panel label { display: flex; gap: 6px; align-items: center; }
 .settings-row { margin-top: 10px; margin-bottom: 4px; }
 .status button { margin-inline-start: 8px; }
+.shot-controls { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 8px; }
+.shot-controls > div { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 5px; }
+.missing-pages { padding-inline-start: 19px; margin-bottom: 0; }
+.missing-pages li { margin-block: 5px; }
+.missing-pages a { color: var(--primary); }
+.missing-pages small { display: block; overflow-wrap: anywhere; }

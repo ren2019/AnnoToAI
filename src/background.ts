@@ -2,7 +2,9 @@ import { afterCopy } from './shared/after-copy';
 import { readSettings } from './shared/settings';
 import { retryCapture } from './shared/capture';
 import type { Capture, Reply } from './shared/messages';
-import { downloadFiles, isSaveRequest } from './shared/download';
+import { allDrafts, readDraft } from './shared/drafts';
+import { deleteShot, putShot, readShots, selectShots, type Shot } from './shared/shots';
+import { downloadFiles, isSaveRequest, multiFiles } from './shared/download';
 
 const actions = new Map<number, Promise<void>>();
 
@@ -88,6 +90,32 @@ async function capture(sender: chrome.runtime.MessageSender): Promise<Capture> {
   }
 }
 
+async function recordShot(shot: Shot, url: string) {
+  if (shot.url !== url || shot.data?.page?.url !== url || typeof shot.revision !== 'string' ||
+      typeof shot.png !== 'string' || !shot.png.startsWith('data:image/png;base64,')) {
+    throw new Error('无法确认采集截图的页面与草稿');
+  }
+  const draft = await readDraft(url);
+  if (draft?.revision !== shot.revision) throw new Error('草稿已更新，请重新采集截图');
+  await putShot(shot);
+}
+
+async function saveAll(format: 'files' | 'zip') {
+  const drafts = await allDrafts();
+  if (!drafts.length) throw new Error('当前没有可另存的草稿');
+  const screenshots = await readShots(drafts.map(draft => draft.url));
+  const selection = selectShots(drafts, screenshots);
+  if (selection.type === 'missing') return selection;
+  const latest = await allDrafts();
+  if (latest.length !== drafts.length || latest.some((draft, index) => draft.revision !== drafts[index].revision)) {
+    const changed = selectShots(latest, screenshots);
+    if (changed.type === 'missing') return changed;
+    throw new Error('导出期间草稿列表已变化，请重新另存全部');
+  }
+  const path = await downloadFiles({ type: 'save', format, files: multiFiles(selection.shots) });
+  return { type: 'saved', path };
+}
+
 function respondTo<T>(task: Promise<T>, respond: (reply: Reply<T>) => void) {
   void task.then(
     value => respond({ ok: true, value }),
@@ -113,6 +141,17 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   else if (message?.type === 'after-copy' && sender.tab) {
     const tab = sender.tab;
     respondTo(chrome.storage.local.get('settings').then(({ settings }) => afterCopy(readSettings(settings).afterCopy, tab)).catch(() => undefined), respond);
+  }
+  else if (message?.type === 'record-shot' && message.shot && sender.url) {
+    respondTo(recordShot(message.shot, sender.url), respond);
+  } else if (message?.type === 'shot-state' && sender.url) {
+    const url = sender.url;
+    respondTo(readShots([url]).then(([shot]) => shot?.revision ?? null), respond);
+  } else if (message?.type === 'clear-shot' && sender.url) {
+    const url = sender.url;
+    respondTo(readDraft(url).then(draft => { if (!draft) return deleteShot(url); }), respond);
+  } else if (message?.type === 'save-all' && (message.format === 'files' || message.format === 'zip')) {
+    respondTo(saveAll(message.format), respond);
   }
   else if (isSaveRequest(message)) respondTo(downloadFiles(message), respond);
   else return;

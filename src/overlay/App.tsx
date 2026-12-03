@@ -3,6 +3,7 @@ import { ArrowLeftRight, ArrowUpRight, Copy, CopyPlus, Download, Hash, Menu, Mou
 
 import { marker, numbered, type Annotation, type Comment } from '../shared/annotations';
 import { actionOptions, actionTarget, type AfterCopy } from '../shared/after-copy';
+import type { MissingShot } from '../shared/shots';
 import type { Settings } from '../shared/settings';
 
 const tools = [
@@ -27,6 +28,10 @@ type Props = {
   busy: boolean;
   status: string;
   save: () => void;
+  saveAll: () => void;
+  captureShot: () => void;
+  shotState: string;
+  missing: MissingShot[];
   settings: Settings;
   updateSettings: (change: Partial<Settings>) => void;
   panel: 'settings' | 'list' | null;
@@ -68,6 +73,13 @@ export function App(props: Props) {
         <Button type="submit">确认</Button>
       </div>
     </form>}
+    {!!props.missing.length && <section className="panel" aria-label="待补拍页面">
+      <strong>待补拍页面</strong>
+      <ul className="missing-pages">{props.missing.map(({ url, title, state }) => <li key={url}>
+        <a href={url}>{title}</a> · {state === 'missing' ? '尚未采集' : '草稿已更新'}
+        <small>{url}</small>
+      </li>)}</ul>
+    </section>}
     {panel === 'list' && <section className="panel" aria-label="本页标注列表">
       <div className="panel-heading"><strong>本页标注</strong>
         <Button size="sm" variant="outline" disabled={!props.items.length} onClick={props.clear}>清空本页</Button>
@@ -81,6 +93,13 @@ export function App(props: Props) {
           <Button size="icon" variant="ghost" aria-label={`删除 ${text}`} onClick={() => props.remove(item.id)}><X size={15} /></Button>
         </div>;
       })}
+      <div className="shot-controls">
+        <span>{props.shotState}</span>
+        <div>
+          <Button size="sm" variant="outline" disabled={busy || !props.items.length} onClick={props.captureShot}>采集本页截图</Button>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={props.saveAll}>另存全部</Button>
+        </div>
+      </div>
     </section>}
     {panel === 'settings' && <section className="panel" aria-label="设置">
       <strong>另存形态</strong>

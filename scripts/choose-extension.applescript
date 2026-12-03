@@ -4,26 +4,26 @@ on run argv
   tell application "System Events"
     set chromeProcess to first application process whose unix id is browserPID
     set frontmost of chromeProcess to true
-    delay 0.5
     tell chromeProcess
+      repeat 20 times
+        if (count of sheets of window 1) > 0 then exit repeat
+        delay 0.15
+      end repeat
+      delay 0.4
       key code 5 using {command down, shift down}
-      delay 0.8
-      set f to value of attribute "AXFocusedUIElement"
-      set r to role of f
-      try
-        if r is in {"AXTextField", "AXComboBox"} then
-          set value of attribute "AXValue" of f to extensionPath
-        else
-          keystroke extensionPath
-        end if
-      on error msg
-        log msg
-      end try
-      delay 0.8
+      repeat 20 times
+        try
+          set folderField to value of attribute "AXFocusedUIElement"
+          if (role of folderField) is "AXTextField" then exit repeat
+        end try
+        delay 0.15
+      end repeat
+      if (role of folderField) is not "AXTextField" then error "Go to Folder field did not open"
+      set value of attribute "AXValue" of folderField to extensionPath
+      delay 0.6
       key code 36
-      delay 0.7
+      delay 0.6
       key code 36
-
     end tell
   end tell
 end run

@@ -76,3 +76,14 @@ export function pagesMarkdown(pages: PageExport[], currentScreenshot?: string) {
     ] : []),
   ].join('\n');
 }
+
+export function shotFilename(index: number, url: string) {
+  const location = new URL(url);
+  const stem = location.pathname.split('/').filter(Boolean).at(-1) || location.hostname;
+  const slug = stem.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50);
+  return `shot-${String(index + 1).padStart(2, '0')}-${slug || 'page'}.png`;
+}
+
+export function pagesJson(pages: PageExport[]) {
+  return JSON.stringify({ schema, env: pages[0]?.env, pages }, null, 2) + '\n';
+}

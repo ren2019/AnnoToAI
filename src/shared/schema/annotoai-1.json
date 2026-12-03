@@ -15,7 +15,61 @@
       }
     },
     {
-      "$ref": "#/definitions/pageExport"
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/pageExport"
+            },
+            {
+              "not": {
+                "required": [
+                  "pages"
+                ]
+              },
+              "type": "object"
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "env",
+            "pages"
+          ],
+          "properties": {
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "pages": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/definitions/pageExport"
+              }
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "page"
+                ]
+              },
+              {
+                "required": [
+                  "items"
+                ]
+              },
+              {
+                "required": [
+                  "image"
+                ]
+              }
+            ]
+          }
+        }
+      ]
     }
   ],
   "definitions": {

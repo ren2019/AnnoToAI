@@ -7,6 +7,7 @@ import { isComment, moved, newId, type Anchor, type Annotation, type Comment, ty
 import { measure } from '../shared/relation';
 import { History } from '../shared/history';
 import { bundleFiles } from '../shared/download';
+import type { MissingShot } from '../shared/shots';
 import { defaults, readSettings, type Settings } from '../shared/settings';
 import { allDrafts, readDraft, writeDraft } from '../shared/drafts';
 import { environment } from '../shared/env';
@@ -42,6 +43,8 @@ function open() {
   let items: Annotation[] = [];
   let route = location.href;
   let revision: string | undefined;
+  let shotRevision: string | null = null;
+  let missing: MissingShot[] = [];
   let loading = true;
   let restoreRequest = 0;
   let writes: Promise<unknown> = Promise.resolve();
@@ -69,6 +72,8 @@ function open() {
   function refresh() {
     root.render(<App tool={tool} choose={choose} editing={editing} finishNote={finishNote} exit={exit}
       copy={() => copy(false)} copyAll={() => copy(true)} copyFallback={fallback ? { label: fallback.label, run: copyFallback } : null} busy={busy || loading} status={status} save={save} settings={settings} updateSettings={updateSettings}
+      saveAll={saveAll} captureShot={captureShot} missing={missing}
+      shotState={shotRevision && shotRevision === revision ? '本页截图已采集' : shotRevision ? '本页草稿已更新，需要补拍' : '本页截图待采集'}
       panel={panel} togglePanel={togglePanel} items={items} canUndo={history.canUndo} canRedo={history.canRedo}
       undo={() => replay('undo')} redo={() => replay('redo')} locate={focusItem} remove={remove} clear={() => commit([])} />);
   }
@@ -135,6 +140,7 @@ function open() {
     busy = true;
     status = '';
     fallback = null;
+    missing = [];
     const bundle = all ? collectAll() : collect();
     const write = copyBundle(bundle);
     refresh();
@@ -187,10 +193,46 @@ function open() {
     saveSelection(collect().then(bundle => send<string>({ type: 'save', format, files: bundleFiles(bundle) })));
   }
 
+  function saveAll() {
+    if (busy || editing || loading) return;
+    const { format } = settings;
+    const path = writes.then(() => send<{ type: 'saved'; path: string } | { type: 'missing'; pages: MissingShot[] }>({ type: 'save-all', format }))
+      .then(result => {
+        if (result.type === 'saved') return result.path;
+        missing = result.pages;
+        panel = null;
+        throw new Error(`有 ${missing.length} 页需要补拍，未写入文件`);
+      });
+    saveSelection(path);
+  }
+
+  function captureShot() {
+    if (busy || editing || loading || !revision) return;
+    const currentRevision = revision;
+    busy = true;
+    status = '';
+    fallback = null;
+    missing = [];
+    void Promise.all([collect(), writes]).then(([{ png, data }]) => {
+      if (revision !== currentRevision) throw new Error('草稿已更新，请重新采集截图');
+      return send({ type: 'record-shot', shot: { url: data.page.url, revision: currentRevision, png, data } });
+    }).then(() => {
+      if (revision === currentRevision) {
+        shotRevision = currentRevision;
+        status = '已采集本页截图';
+      }
+    }, error => { status = errorText(error); }).finally(() => {
+      busy = false;
+      if (!signal.aborted) refresh();
+    });
+    refresh();
+  }
+
   function saveSelection(path: Promise<string>) {
     busy = true;
     status = '';
     fallback = null;
+    missing = [];
     const { format, copyPath } = settings;
     const copied = copyPath ? copyWhenReady(path) : Promise.resolve();
     void Promise.allSettled([path, copied]).then(([result, clipboard]) => {
@@ -231,12 +273,14 @@ function open() {
 
   function togglePanel(name: typeof panel) {
     panel = panel === name ? null : name;
+    missing = [];
     editing = null;
     refresh();
   }
 
   function choose(next: Tool) {
     panel = null;
+    missing = [];
     tool = next;
     selected = undefined;
     editing = null;
@@ -287,7 +331,12 @@ function open() {
       updatedAt: new Date().toISOString(), env: environment(surface.mode, zoom), items,
     };
     revision = items.length ? draft.revision : undefined;
-    writes = writeDraft(draft).catch(error => {
+    writes = writeDraft(draft).then(() => {
+      if (!draft.items.length && route === draft.url && !revision) {
+        shotRevision = null;
+        return send({ type: 'clear-shot' });
+      }
+    }).catch(error => {
       status = '草稿未保存。' + errorText(error);
       if (!signal.aborted) refresh();
     });
@@ -330,8 +379,9 @@ function open() {
       refresh();
       return;
     }
-    if (panel) {
+    if (panel || missing.length) {
       panel = null;
+      missing = [];
       refresh();
       return;
     }
@@ -410,7 +460,7 @@ function open() {
     if (event.key === 'Escape') {
       event.preventDefault();
       if (editing) finishNote(null);
-      else if (panel) togglePanel(null);
+      else if (panel || missing.length) togglePanel(null);
       else if (first) {
         first = null;
         pairPreview = undefined;
@@ -438,7 +488,9 @@ function open() {
     try {
       await writes;
       const draft = await readDraft(url);
+      const captured = draft ? await send<string | null>({ type: 'shot-state' }) : null;
       if (signal.aborted || request !== restoreRequest || route !== url || location.href !== url || revision !== previous) return;
+      shotRevision = captured;
       if (draft?.revision !== revision || loading) {
         items = draft?.items ?? [];
         revision = draft?.revision;
@@ -462,9 +514,11 @@ function open() {
     loading = true;
     items = [];
     revision = undefined;
+    shotRevision = null;
     drag = moving = undefined;
     status = '';
     fallback = null;
+    missing = [];
     choose('select');
     void restore(route);
   }
