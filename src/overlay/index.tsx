@@ -9,7 +9,8 @@ import { bundleFiles } from '../shared/download';
 import { defaults, readSettings, type Settings } from '../shared/settings';
 import { environment } from '../shared/env';
 import { markdown, pageExport } from '../shared/export';
-import { copyBundle, type ExportBundle } from '../shared/clipboard';
+import { checkPixelBytes, fitPng } from '../shared/capture';
+import { copyBundle, writeText, type ExportBundle } from '../shared/clipboard';
 import { send, type Capture } from '../shared/messages';
 import { anchor, documentRect, elementAt, pickRect } from '../shared/selector';
 
@@ -48,13 +49,14 @@ function toggle() {
   let frame = 0;
   let busy = false;
   let status = '';
+  let fallbackText = '';
   let capturing = false;
   let settings = defaults;
   let panel: 'settings' | 'list' | null = null;
 
   function refresh() {
     root.render(<App tool={tool} choose={choose} editing={editing} finishNote={finishNote} exit={exit}
-      copy={copy} busy={busy} status={status} save={save} settings={settings} setFormat={setFormat}
+      copy={copy} copyText={fallbackText ? copyText : null} busy={busy} status={status} save={save} settings={settings} setFormat={setFormat}
       panel={panel} togglePanel={togglePanel} items={items} canUndo={history.canUndo} canRedo={history.canRedo}
       undo={() => replay('undo')} redo={() => replay('redo')} locate={focusItem} remove={remove} clear={() => commit([])} />);
   }
@@ -77,6 +79,7 @@ function toggle() {
   }
 
   async function collect(): Promise<ExportBundle> {
+    checkPixelBytes(innerWidth * devicePixelRatio, innerHeight * devicePixelRatio);
     const annotations = items;
     const page = { title: document.title || location.hostname, url: location.href, capturedAt: new Date().toISOString() };
     const mode = surface.mode;
@@ -89,7 +92,7 @@ function toggle() {
       const { png, zoom } = await send<Capture>({ type: 'capture' });
       if (signal.aborted || page.url !== location.href) throw new Error('截图已取消：页面已改变');
       const data = pageExport(page, environment(mode, zoom), annotations);
-      return { data, png, text: markdown(data) };
+      return { data, png: await fitPng(png), text: markdown(data) };
     } finally {
       capturing = false;
       surface.canvas.style.removeProperty('pointer-events');
@@ -101,29 +104,54 @@ function toggle() {
   function copy() {
     if (busy || editing) return;
     busy = true;
-    status = '';
+    status = fallbackText = '';
     const bundle = collect();
     const write = copyBundle(bundle);
     refresh();
-    void Promise.all([bundle, write]).then(() => {
-      status = '已复制图片和文字';
-    }, error => {
-      status = error instanceof Error ? error.message : String(error);
+    void Promise.allSettled([bundle, write]).then(async ([capture, clipboard]) => {
+      if (capture.status === 'rejected') {
+        status = errorText(capture.reason);
+      } else if (clipboard.status === 'fulfilled') {
+        status = '已复制图片和文字';
+      } else if (!signal.aborted) {
+        fallbackText = capture.value.text;
+        try {
+          await send<string>({ type: 'save', format: 'files', files: [{ name: 'shot.png', url: capture.value.png }] });
+          status = '图文复制失败，截图已下载。点「复制文字」继续';
+        } catch (error) {
+          status = '图文复制失败，截图无法下载。' + errorText(error);
+        }
+      }
     }).finally(() => {
       busy = false;
       if (!signal.aborted) refresh();
     });
   }
 
+  function errorText(error: unknown) {
+    return error instanceof Error ? error.message : String(error);
+  }
+
+  async function copyText() {
+    try {
+      await writeText(fallbackText, content);
+      fallbackText = '';
+      status = '已复制文字';
+    } catch (error) {
+      status = errorText(error);
+    }
+    if (!signal.aborted) refresh();
+  }
+
   function save() {
     if (busy || editing) return;
     busy = true;
-    status = '';
+    status = fallbackText = '';
     const format = settings.format;
     void collect().then(bundle => send<string>({ type: 'save', format, files: bundleFiles(bundle) })).then(() => {
       status = format === 'zip' ? '已另存 ZIP' : '已另存散文件';
     }, error => {
-      status = error instanceof Error ? error.message : String(error);
+      status = errorText(error);
     }).finally(() => {
       busy = false;
       if (!signal.aborted) refresh();

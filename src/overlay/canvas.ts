@@ -1,10 +1,11 @@
 import { bounds, contains, isNote, marker, numbered, shift, type Annotation, type Point, type Rect } from '../shared/annotations';
 
+import { maxPixelBytes } from '../shared/capture';
+
 export const color = '#e8404a';
-const pixelLimit = 100_000_000;
 
 export function canvasMode(width: number, height: number, dpr: number) {
-  return height > 20000 || width > 20000 || width * height * dpr ** 2 * 4 > pixelLimit ? 'viewport' : 'document';
+  return height > 20000 || width > 20000 || width * height * dpr ** 2 * 4 > maxPixelBytes ? 'viewport' : 'document';
 }
 
 export function documentSize() {
@@ -93,7 +94,7 @@ export function makeCanvas(shadow: ShadowRoot) {
     const document = documentSize();
     mode = canvasMode(document.width, document.height, devicePixelRatio);
     size = mode === 'viewport' ? { width: innerWidth, height: innerHeight } : document;
-    ratio = Math.min(devicePixelRatio, Math.sqrt(pixelLimit / (size.width * size.height * 4)));
+    ratio = Math.min(devicePixelRatio, Math.sqrt(maxPixelBytes / (size.width * size.height * 4)));
     canvas.style.position = mode === 'viewport' ? 'fixed' : 'absolute';
     canvas.style.width = `${size.width}px`;
     canvas.style.height = `${size.height}px`;

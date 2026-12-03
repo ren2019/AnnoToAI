@@ -48,7 +48,7 @@ const chrome = spawn(process.env.ANNOTOAI_CHROMIUM || chromium.executablePath(),
   ...(!headed ? ['--headless=new'] : []),
   ...(!native ? [`--load-extension=${dist}`] : []),
   ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
-  '--window-size=1460,1020', 'about:blank',
+  '--force-device-scale-factor=2', '--window-size=1460,1070', 'about:blank',
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
 let chromeErrors = '';
 chrome.stderr.on('data', data => { chromeErrors = (chromeErrors + data).slice(-8000); });
@@ -78,7 +78,7 @@ try {
     await manager.locator('#devMode').click();
     await Promise.all([
       manager.locator('#loadUnpacked').click({ timeout: 5000 }),
-      delay(700).then(async () => { const { stderr } = await promisify(execFile)('osascript', [process.env.ANNOTOAI_CHOOSER || 'scripts/choose-extension.applescript', String(chrome.pid), dist], { timeout: 10000 }); if (stderr) console.log(stderr); }),
+      delay(700).then(() => promisify(execFile)('osascript', ['scripts/choose-extension.applescript', String(chrome.pid), dist], { timeout: 10000 })),
     ]);
   }
   const item = manager.locator('extensions-item').filter({ hasText: 'AnnoToAI' });
@@ -161,7 +161,7 @@ try {
       await note('Readable text');
       await page.emulateMedia({ colorScheme: 'dark' });
       await page.screenshot({ path: resolve(out, 'annotations.png') });
-      const ink = await canvas.evaluate(c => [...c.getContext('2d').getImageData(20, 230, 5, 1).data].some(Boolean));
+      const ink = await canvas.evaluate(c => [...c.getContext('2d').getImageData(20 * devicePixelRatio, 230 * devicePixelRatio, 5, 1).data].some(Boolean));
       assert.equal(ink, true);
       await page.keyboard.press('Escape');
       await button('选择').waitFor();
@@ -169,15 +169,15 @@ try {
       await page.keyboard.press('Escape');
       await host.waitFor({ state: 'detached' });
     });
-    if (!['02'].includes(process.env.ANNOTOAI_STAGE)) {
-      const paste = async () => {
+    const paste = async () => {
         const receiver = page.getByRole('textbox', { name: 'Paste receiver' });
         await receiver.focus();
         await page.evaluate(() => { window.paste = undefined; });
         await page.keyboard.press(process.platform === 'darwin' ? 'Meta+V' : 'Control+V');
         await page.waitForFunction(() => window.paste);
         return await page.evaluate(() => window.paste);
-      };
+    };
+    if (process.env.ANNOTOAI_STAGE !== '02') {
       await check('real ClipboardItem paste contains viewport PNG and Markdown after a five-second delay', async () => {
         await inject();
         await worker.evaluate(() => {
@@ -281,6 +281,102 @@ try {
         assert.equal(text, '1');
         await page.keyboard.press('Escape');
         await host.getByRole('region', { name: '本页标注列表' }).waitFor({ state: 'detached' });
+      });
+    }
+    if (!['02', '03', '04', '05'].includes(process.env.ANNOTOAI_STAGE)) {
+      const isolated = (func, args = []) => worker.evaluate(async ({ url, code, args }) => {
+        const [tab] = await chrome.tabs.query({ url });
+        const [result] = await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: (code, args) => globalThis[code](...args), args: [code, args],
+        });
+        return result?.result;
+      }, { url: page.url(), code: func, args });
+      await check('clipboard denial falls back to PNG download and a second real text paste', async () => {
+        const tab = await worker.evaluate(async url => (await chrome.tabs.query({ url }))[0].id, page.url());
+        await worker.evaluate(async tabId => {
+          await chrome.scripting.executeScript({ target: { tabId }, func: () => {
+            globalThis.restoreClipboard = () => { delete navigator.clipboard.write; };
+            navigator.clipboard.write = () => Promise.reject(new DOMException('Simulated image denial', 'NotAllowedError'));
+          }});
+        }, tab);
+        await button('复制本页').click();
+        await host.getByText('图文复制失败，截图已下载。', { exact: false }).waitFor();
+        await isolated('restoreClipboard');
+        await button('复制文字').click();
+        await host.getByText('已复制文字', { exact: true }).waitFor();
+        await button('退出标注').click();
+        const result = await paste();
+        assert.match(result.find(item => item.type === 'text/plain').text, /Edited note/);
+        assert.equal(result.some(item => item.type === 'image/png'), false);
+      });
+      await check('1440×900 DPR 2 high-image fixture fits the PNG budget and oversized headers fail safely', async () => {
+        await page.goto(origin + '/picture');
+        await inject();
+        await page.evaluate(() => {
+          const raster = document.createElement('canvas');
+          raster.width = 1440;
+          raster.height = 900;
+          const c = raster.getContext('2d');
+          const pixels = c.createImageData(raster.width, raster.height);
+          let seed = 29;
+          for (let y = 0; y < raster.height; y++) for (let x = 0; x < raster.width; x++) {
+            const i = (y * raster.width + x) * 4;
+            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+            const noise = seed >>> 27;
+            pixels.data[i] = (x / 8 + y / 13 + noise) % 256;
+            pixels.data[i + 1] = (y / 5 + x / 19 + noise) % 256;
+            pixels.data[i + 2] = (x / 17 + y / 6 + noise) % 256;
+            pixels.data[i + 3] = 255;
+          }
+          c.putImageData(pixels, 0, 0);
+          raster.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:100;pointer-events:none';
+          document.body.append(raster);
+        });
+        const cdp = await context.newCDPSession(page);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
+        await worker.evaluate(() => {
+          const original = chrome.tabs.captureVisibleTab;
+          globalThis.captureProbe = {};
+          globalThis.restoreCapture = () => { chrome.tabs.captureVisibleTab = original; };
+          chrome.tabs.captureVisibleTab = async (...args) => {
+            const capture = await original(...args);
+            const blob = await (await fetch(capture)).blob();
+            const header = new DataView(await blob.slice(0, 24).arrayBuffer());
+            globalThis.captureProbe = { bytes: blob.size, width: header.getUint32(16), height: header.getUint32(20) };
+            return capture;
+          };
+        });
+        await button('另存').click();
+        await host.getByText('已另存 ZIP').waitFor({ timeout: 15000 });
+        const raw = await worker.evaluate(() => { globalThis.restoreCapture(); return globalThis.captureProbe; });
+        const folder = resolve(downloads, 'AnnoToAI');
+        const last = (await readdir(folder)).sort().at(-1);
+        const bytes = execFileSync('unzip', ['-p', resolve(folder, last, 'pack.zip'), 'shot.png'], { maxBuffer: 2_100_000 });
+        const image = PNG.sync.read(bytes);
+        const data = JSON.parse(execFileSync('unzip', ['-p', resolve(folder, last, 'pack.zip'), 'changes.json'], { encoding: 'utf8' }));
+        assert.deepEqual([raw.width, raw.height], [2880, 1800]);
+        assert.deepEqual(data.env.viewport, { width: 1440, height: 900 });
+        assert.equal(data.env.dpr, 2);
+        assert.ok(Math.max(image.width, image.height) <= 2048 && bytes.length < 2_000_000);
+        await writeFile(resolve(out, 'budget.png'), bytes);
+        const dirs = (await readdir(folder)).length;
+        await worker.evaluate(() => {
+          const original = chrome.tabs.captureVisibleTab;
+          globalThis.restoreCapture = () => { chrome.tabs.captureVisibleTab = original; };
+          const header = new ArrayBuffer(24);
+          const view = new DataView(header);
+          view.setUint32(16, 5000);
+          view.setUint32(20, 5001);
+          chrome.tabs.captureVisibleTab = async () => 'data:image/png;base64,' + btoa(String.fromCharCode(...new Uint8Array(header)));
+        });
+        await button('另存').click();
+        await host.getByText('截图像素内存预计超过 100 MB', { exact: false }).waitFor();
+        await worker.evaluate(() => globalThis.restoreCapture());
+        assert.equal((await readdir(folder)).length, dirs);
+        await cdp.send('Emulation.clearDeviceMetricsOverride');
+        await button('退出标注').click();
+        return { raw, output: { width: image.width, height: image.height, bytes: bytes.length } };
       });
     }
     await check('long document uses viewport bitmap and document coordinates', async () => {

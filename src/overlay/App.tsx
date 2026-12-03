@@ -20,6 +20,7 @@ type Props = {
   finishNote: (value: string | null) => void;
   exit: () => void;
   copy: () => void;
+  copyText: (() => void) | null;
   busy: boolean;
   status: string;
   save: () => void;
@@ -43,7 +44,9 @@ export function App(props: Props) {
   const { tool, choose, editing, finishNote, exit, copy, busy, status, save, settings, setFormat, panel, togglePanel } = props;
   const numbers = new Map(numbered(props.items).map(item => [item.id, item.n]));
   return <div className="dock">
-    {status && <div className="status" role="status">{status}</div>}
+    {status && <div className="status" role="status">{status}
+      {props.copyText && <Button size="sm" variant="outline" onClick={props.copyText}>复制文字</Button>}
+    </div>}
     {editing && <form key={editing.id} className="editor" onSubmit={event => {
       event.preventDefault();
       const value = new FormData(event.currentTarget).get('note');
