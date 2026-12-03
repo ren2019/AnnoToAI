@@ -1,0 +1,30 @@
+{
+  "name": "annotoai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "24.12.0" },
+  "packageManager": "pnpm@10.31.0",
+  "scripts": {
+    "build": "tsc --noEmit && node scripts/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "verify:browser": "node scripts/verify-browser.mjs"
+  },
+  "dependencies": {
+    "@magpie-ui/react": "file:vendor/magpie-ui-react-0.1.0.tgz",
+    "lucide-react": "1.87.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/chrome": "0.3.9",
+    "@types/node": "24.10.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "ajv": "8.20.0",
+    "playwright": "1.65.2",
+    "pngjs": "7.0.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.1"
+  }
+}

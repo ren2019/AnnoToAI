@@ -803,7 +803,7 @@ P0 与 P1 之外的延后项不再排期，统一见 [`ROADMAP.md`](ROADMAP.md)�
 - [ ] `Esc` 退出后，页面点击/滚动/输入恢复正常
 - [ ] 刷新后页面无残留 DOM
 - [ ] `chrome://`、Web Store 页面点图标：静默失败，不报错
-- [ ] 无 `host_permissions`，安装时权限提示只有 activeTab/剪贴板
+- [ ] manifest 采用 §4 的权限集，安装提示包含所有网站的访问权限，无静态注入
 - [ ] 导出的 JSON 通过 schema 校验：`page` / `viewport` / `items[*].target` 字段齐全，`schema` 版本号存在
 - [ ] JSON 与 Markdown 的条数与编号一一对应（删一条后编号连续，不跳号）
 - [ ] `target.selector` 在导出时 `querySelectorAll(...).length === 1`，不唯一时回退到带 `nth-of-type` 的更长路径
