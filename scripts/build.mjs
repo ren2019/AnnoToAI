@@ -1,6 +1,7 @@
 import { cp, mkdir, readFile, rm } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import { build } from 'vite';
+import { bundledLicenses } from './bundled-licenses.mjs';
 
 await rm('dist', { recursive: true, force: true });
 await mkdir('dist');
@@ -11,6 +12,7 @@ for (const [name, entry] of Object.entries({
   await build({
     configFile: false,
     publicDir: false,
+    plugins: name === 'content' ? [bundledLicenses()] : [],
     define: { 'process.env.NODE_ENV': JSON.stringify('production') },
     build: {
       target: 'chrome120',
@@ -20,7 +22,6 @@ for (const [name, entry] of Object.entries({
         },
       },
       emptyOutDir: false,
-      license: name === 'content' ? { fileName: 'THIRD-PARTY-LICENSES.md' } : false,
       lib: { entry, name: 'AnnoToAI', formats: ['iife'], fileName: () => name + '.js' },
     },
   });
