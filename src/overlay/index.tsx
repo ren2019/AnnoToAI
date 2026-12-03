@@ -4,6 +4,10 @@ import { App, type Tool } from './App';
 import { makeCanvas, hit } from './canvas';
 import layout from './overlay.css?inline';
 import { type Annotation, type Note, type Point, type Rect, type Shape } from '../shared/annotations';
+import { environment } from '../shared/env';
+import { markdown, pageExport } from '../shared/export';
+import { copyBundle, type ExportBundle } from '../shared/clipboard';
+import { send, type Capture } from '../shared/messages';
 import { anchor, documentRect, elementAt, pickRect } from '../shared/selector';
 
 let close: (() => void) | undefined;
@@ -37,15 +41,20 @@ function toggle() {
   let hovered: Element | null = null;
   let pendingHover: Point | undefined;
   let frame = 0;
+  let busy = false;
+  let status = '';
+  let capturing = false;
 
   function refresh() {
-    root.render(<App tool={tool} choose={choose} editing={editing?.type ?? null} finishNote={finishNote} exit={exit} />);
+    root.render(<App tool={tool} choose={choose} editing={editing?.type ?? null} finishNote={finishNote} exit={exit}
+      copy={copy} busy={busy} status={status} />);
   }
 
   function paint() {
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
+      if (capturing) return;
       if (pendingHover) {
         const candidate = elementAt(surface.canvas, pendingHover);
         pendingHover = undefined;
@@ -55,6 +64,45 @@ function toggle() {
         hover = rect ? documentRect(rect) : undefined;
       }
       surface.paint(items, drag, hover, selected);
+    });
+  }
+
+  async function collect(): Promise<ExportBundle> {
+    const annotations = items;
+    const page = { title: document.title || location.hostname, url: location.href, capturedAt: new Date().toISOString() };
+    const mode = surface.mode;
+    capturing = true;
+    content.style.visibility = 'hidden';
+    surface.canvas.style.pointerEvents = 'none';
+    surface.paint(annotations);
+    try {
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      const { png, zoom } = await send<Capture>({ type: 'capture' });
+      if (signal.aborted || page.url !== location.href) throw new Error('截图已取消：页面已改变');
+      const data = pageExport(page, environment(mode, zoom), annotations);
+      return { data, png, text: markdown(data) };
+    } finally {
+      capturing = false;
+      surface.canvas.style.removeProperty('pointer-events');
+      content.style.removeProperty('visibility');
+      paint();
+    }
+  }
+
+  function copy() {
+    if (busy || editing) return;
+    busy = true;
+    status = '';
+    const bundle = collect();
+    const write = copyBundle(bundle);
+    refresh();
+    void Promise.all([bundle, write]).then(() => {
+      status = '已复制图片和文字';
+    }, error => {
+      status = error instanceof Error ? error.message : String(error);
+    }).finally(() => {
+      busy = false;
+      if (!signal.aborted) refresh();
     });
   }
 
@@ -97,7 +145,7 @@ function toggle() {
   const clientPoint = (event: PointerEvent): Point => ({ x: event.clientX, y: event.clientY });
   const canvas = surface.canvas;
   canvas.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || editing) return;
+    if (event.button !== 0 || editing || busy) return;
     event.preventDefault();
     const point = documentPoint(event);
     if (tool === 'rect' || tool === 'arrow') {

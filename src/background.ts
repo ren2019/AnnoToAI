@@ -25,3 +25,51 @@ chrome.action.onClicked.addListener(tab => void toggle(tab));
 chrome.commands.onCommand.addListener((command, tab) => {
   if (command === 'toggle' && tab) void toggle(tab);
 });
+
+import { retryCapture } from './shared/capture';
+import type { Capture, Reply } from './shared/messages';
+
+async function capture(sender: chrome.runtime.MessageSender): Promise<Capture> {
+  const { id, windowId } = sender.tab ?? {};
+  if (id === undefined || windowId === undefined || sender.frameId !== 0) throw new Error('无法识别截图来源');
+  let changed = false;
+  const onActive = (info: chrome.tabs.OnActivatedInfo) => {
+    if (info.windowId === windowId && info.tabId !== id) changed = true;
+  };
+  const onUpdated = (tabId: number, info: chrome.tabs.OnUpdatedInfo) => {
+    if (tabId === id && (info.status === 'loading' || info.url)) changed = true;
+  };
+  async function verifyActive() {
+    const [active] = await chrome.tabs.query({ active: true, windowId });
+    if (changed || active?.id !== id || (active.url && active.url !== sender.url)) {
+      throw new Error('截图已取消：请在原页面保持标签页激活后重试');
+    }
+  }
+  chrome.tabs.onActivated.addListener(onActive);
+  chrome.tabs.onUpdated.addListener(onUpdated);
+  try {
+    return await retryCapture(async () => {
+      await verifyActive();
+      const zoom = await chrome.tabs.getZoom(id);
+      const png = await chrome.tabs.captureVisibleTab(windowId, { format: 'png' });
+      await verifyActive();
+      return { png, zoom };
+    });
+  } finally {
+    chrome.tabs.onActivated.removeListener(onActive);
+    chrome.tabs.onUpdated.removeListener(onUpdated);
+  }
+}
+
+function respondTo<T>(task: Promise<T>, respond: (reply: Reply<T>) => void) {
+  void task.then(
+    value => respond({ ok: true, value }),
+    error => respond({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+  );
+}
+
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type !== 'capture') return;
+  respondTo(capture(sender), respond);
+  return true;
+});

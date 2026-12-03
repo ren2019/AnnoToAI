@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
+import { PNG } from 'pngjs';
 
 const out = process.env.ANNOTOAI_EVIDENCE
   ? resolve(process.env.ANNOTOAI_EVIDENCE)
@@ -32,7 +33,7 @@ const server = createServer((request, response) => {
     .card{width:150px;height:80px;background:#cde4ed;display:grid;place-items:center}
     iframe{width:200px;height:100px}</style>
     <header><button onclick="this.textContent='Clicked'">Host button</button>
-    <input aria-label="Host input"></header>
+    <input aria-label="Host input"><textarea aria-label="Paste receiver" onpaste="window.paste = Promise.all(Array.from(event.clipboardData.items, async item => item.kind === 'file' ? {type:item.type, bytes:Array.from(new Uint8Array(await item.getAsFile().arrayBuffer()))} : {type:item.type, text:await new Promise(r=>item.getAsString(r))}))"></textarea></header>
     <main><div class="cards"><div id="duplicate" class="card">First card</div>
     <div id="duplicate" class="card">Second card</div></div>
     <iframe title="Frame" src="about:blank"></iframe></main></html>`);
@@ -168,6 +169,44 @@ try {
       await page.keyboard.press('Escape');
       await host.waitFor({ state: 'detached' });
     });
+    if (!['02'].includes(process.env.ANNOTOAI_STAGE)) {
+      const paste = async () => {
+        const receiver = page.getByRole('textbox', { name: 'Paste receiver' });
+        await receiver.focus();
+        await page.evaluate(() => { window.paste = undefined; });
+        await page.keyboard.press(process.platform === 'darwin' ? 'Meta+V' : 'Control+V');
+        await page.waitForFunction(() => window.paste);
+        return await page.evaluate(() => window.paste);
+      };
+      await check('real ClipboardItem paste contains viewport PNG and Markdown after a five-second delay', async () => {
+        await inject();
+        await worker.evaluate(() => {
+          const original = chrome.tabs.captureVisibleTab;
+          globalThis.restoreCapture = () => { chrome.tabs.captureVisibleTab = original; };
+          chrome.tabs.captureVisibleTab = async (...args) => {
+            await new Promise(resolve => setTimeout(resolve, 5000));
+            return await original(...args);
+          };
+        });
+        const start = performance.now();
+        await button('复制本页').click();
+        await host.getByText('已复制图片和文字').waitFor({ timeout: 12000 });
+        await worker.evaluate(() => globalThis.restoreCapture());
+        const elapsedMs = Math.round(performance.now() - start);
+        await button('退出标注').click();
+        const payload = await paste();
+        const image = Buffer.from(payload.find(item => item.type === 'image/png').bytes);
+        const text = payload.find(item => item.type === 'text/plain').text;
+        assert.match(text, /① Move the first card[\s\S]*Selector: .*nth-of-type\(1\)[\s\S]*② Free point/);
+        assert.match(text, /Readable text/);
+        const png = PNG.sync.read(image);
+        assert.ok(png.width > 0 && png.height < 1600);
+        assert.ok(png.data.some((value, i, data) => i % 4 === 0 && value > 220 && data[i + 1] < 90 && data[i + 2] < 100));
+        await writeFile(resolve(out, 'pasted.png'), image);
+        await writeFile(resolve(out, 'pasted.md'), text);
+        return { elapsedMs, width: png.width, height: png.height, pngBytes: image.length, textBytes: Buffer.byteLength(text) };
+      });
+    }
     await check('long document uses viewport bitmap and document coordinates', async () => {
       await page.goto(origin + '/long');
       await inject();

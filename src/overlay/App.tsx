@@ -1,5 +1,5 @@
 import { Button, Input, Separator } from '@magpie-ui/react';
-import { ArrowUpRight, Hash, MousePointer2, Square, Type, X } from 'lucide-react';
+import { ArrowUpRight, Copy, Hash, MousePointer2, Square, Type, X } from 'lucide-react';
 
 const tools = [
   { id: 'select', label: '选择', icon: MousePointer2 },
@@ -16,10 +16,14 @@ type Props = {
   editing: 'callout' | 'text' | null;
   finishNote: (value: string | null) => void;
   exit: () => void;
+  copy: () => void;
+  busy: boolean;
+  status: string;
 };
 
-export function App({ tool, choose, editing, finishNote, exit }: Props) {
+export function App({ tool, choose, editing, finishNote, exit, copy, busy, status }: Props) {
   return <div className="dock">
+    {status && <div className="status" role="status">{status}</div>}
     {editing && <form className="editor" onSubmit={event => {
       event.preventDefault();
       const value = new FormData(event.currentTarget).get('note');
@@ -37,6 +41,9 @@ export function App({ tool, choose, editing, finishNote, exit }: Props) {
         <Button key={id} variant="ghost" size="icon" aria-label={label} title={label} aria-pressed={tool === id}
           onClick={() => choose(id)}><Icon size={18} /></Button>)}
       <Separator decorative orientation="vertical" />
+      <Button variant="secondary" size="sm" aria-label="复制本页" title="复制本页" disabled={busy} onClick={copy}>
+        <Copy size={16} /><span className="action-text">复制本页</span>
+      </Button>
       <Button variant="ghost" size="icon" aria-label="退出标注" title="退出标注" onClick={exit}><X size={18} /></Button>
     </div>
   </div>;
