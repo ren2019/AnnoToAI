@@ -4,6 +4,8 @@ import { App, type Tool } from './App';
 import { makeCanvas, hit } from './canvas';
 import layout from './overlay.css?inline';
 import { type Annotation, type Note, type Point, type Rect, type Shape } from '../shared/annotations';
+import { bundleFiles } from '../shared/download';
+import { defaults, readSettings, type Settings } from '../shared/settings';
 import { environment } from '../shared/env';
 import { markdown, pageExport } from '../shared/export';
 import { copyBundle, type ExportBundle } from '../shared/clipboard';
@@ -44,10 +46,13 @@ function toggle() {
   let busy = false;
   let status = '';
   let capturing = false;
+  let settings = defaults;
+  let settingsOpen = false;
 
   function refresh() {
     root.render(<App tool={tool} choose={choose} editing={editing?.type ?? null} finishNote={finishNote} exit={exit}
-      copy={copy} busy={busy} status={status} />);
+      copy={copy} busy={busy} status={status} save={save} settings={settings} setFormat={setFormat}
+      settingsOpen={settingsOpen} toggleSettings={toggleSettings} />);
   }
 
   function paint() {
@@ -106,7 +111,35 @@ function toggle() {
     });
   }
 
+  function save() {
+    if (busy || editing) return;
+    busy = true;
+    status = '';
+    const format = settings.format;
+    void collect().then(bundle => send<string>({ type: 'save', format, files: bundleFiles(bundle) })).then(() => {
+      status = format === 'zip' ? '已另存 ZIP' : '已另存散文件';
+    }, error => {
+      status = error instanceof Error ? error.message : String(error);
+    }).finally(() => {
+      busy = false;
+      if (!signal.aborted) refresh();
+    });
+    refresh();
+  }
+
+  function setFormat(format: Settings['format']) {
+    settings = { format };
+    refresh();
+    void chrome.storage.local.set({ settings }).catch(error => { status = String(error); refresh(); });
+  }
+
+  function toggleSettings() {
+    settingsOpen = !settingsOpen;
+    refresh();
+  }
+
   function choose(next: Tool) {
+    settingsOpen = false;
     tool = next;
     selected = undefined;
     editing = null;
@@ -146,6 +179,11 @@ function toggle() {
   const canvas = surface.canvas;
   canvas.addEventListener('pointerdown', event => {
     if (event.button !== 0 || editing || busy) return;
+    if (settingsOpen) {
+      settingsOpen = false;
+      refresh();
+      return;
+    }
     event.preventDefault();
     const point = documentPoint(event);
     if (tool === 'rect' || tool === 'arrow') {
@@ -185,6 +223,7 @@ function toggle() {
     if (event.key === 'Escape') {
       event.preventDefault();
       if (editing) finishNote(null);
+      else if (settingsOpen) toggleSettings();
       else if (selected) { selected = undefined; paint(); }
       else if (tool !== 'select') choose('select');
       else exit();
@@ -204,6 +243,10 @@ function toggle() {
   observer.observe(document.documentElement);
   signal.addEventListener('abort', () => observer.disconnect(), { once: true });
   close = exit;
+  void chrome.storage.local.get('settings').then(({ settings: value }) => {
+    settings = readSettings(value);
+    if (!signal.aborted) refresh();
+  }, () => undefined);
   refresh();
   paint();
 }

@@ -1,3 +1,7 @@
+import { retryCapture } from './shared/capture';
+import type { Capture, Reply } from './shared/messages';
+import { downloadFiles, isSaveRequest } from './shared/download';
+
 const actions = new Map<number, Promise<void>>();
 
 function supported(url: string | undefined) {
@@ -26,8 +30,6 @@ chrome.commands.onCommand.addListener((command, tab) => {
   if (command === 'toggle' && tab) void toggle(tab);
 });
 
-import { retryCapture } from './shared/capture';
-import type { Capture, Reply } from './shared/messages';
 
 async function capture(sender: chrome.runtime.MessageSender): Promise<Capture> {
   const { id, windowId } = sender.tab ?? {};
@@ -69,7 +71,9 @@ function respondTo<T>(task: Promise<T>, respond: (reply: Reply<T>) => void) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (message?.type !== 'capture') return;
-  respondTo(capture(sender), respond);
+  if (sender.frameId !== 0 || !supported(sender.url)) return;
+  if (message?.type === 'capture') respondTo(capture(sender), respond);
+  else if (isSaveRequest(message)) respondTo(downloadFiles(message), respond);
+  else return;
   return true;
 });

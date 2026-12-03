@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -26,7 +26,7 @@ const native = process.env.ANNOTOAI_NATIVE === '1';
 const server = createServer((request, response) => {
   response.setHeader('Content-Type', 'text/html; charset=utf-8');
   response.end(`<!doctype html><html dir="ltr"><title>AnnoToAI Fixture</title>
-    <style>[dir] button{background:none;border:0} body{margin:0;font:16px system-ui}
+    <style>[dir] button{background:none;border:0} body{margin:0;font:16px system-ui} textarea,input{caret-color:transparent}
     header{position:sticky;top:0;background:#dde3f3;padding:12px;z-index:2}
     main{padding:20px;height:${request.url === '/long' ? 24000 : 3000}px}
     .cards{display:flex;gap:24px;margin:80px 0 24px}
@@ -78,7 +78,7 @@ try {
     await manager.locator('#devMode').click();
     await Promise.all([
       manager.locator('#loadUnpacked').click({ timeout: 5000 }),
-      delay(700).then(() => promisify(execFile)('osascript', ['scripts/choose-extension.applescript', String(chrome.pid), dist], { timeout: 10000 })),
+      delay(700).then(async () => { const { stderr } = await promisify(execFile)('osascript', [process.env.ANNOTOAI_CHOOSER || 'scripts/choose-extension.applescript', String(chrome.pid), dist], { timeout: 10000 }); if (stderr) console.log(stderr); }),
     ]);
   }
   const item = manager.locator('extensions-item').filter({ hasText: 'AnnoToAI' });
@@ -205,6 +205,43 @@ try {
         await writeFile(resolve(out, 'pasted.png'), image);
         await writeFile(resolve(out, 'pasted.md'), text);
         return { elapsedMs, width: png.width, height: png.height, pngBytes: image.length, textBytes: Buffer.byteLength(text) };
+      });
+    }
+    if (!['02', '03'].includes(process.env.ANNOTOAI_STAGE)) {
+      await check('actual disk downloads produce three files and a three-entry ZIP', async () => {
+        await inject();
+        const base = resolve(downloads, 'AnnoToAI');
+        const start = performance.now();
+        await button('另存').click();
+        await host.getByText('已另存散文件').waitFor({ timeout: 12000 });
+        const looseMs = Math.round(performance.now() - start);
+        const [loose] = await readdir(base);
+        const files = await readdir(resolve(base, loose));
+        assert.deepEqual(files.sort(), ['changes.json', 'changes.md', 'shot.png']);
+        const json = JSON.parse(await readFile(resolve(base, loose, 'changes.json'), 'utf8'));
+        assert.equal(json.items[0].note, 'Move the first card');
+        assert.equal(json.items[1].target, null);
+        const looseBytes = (await Promise.all(files.map(file => readFile(resolve(base, loose, file))))).reduce((sum, file) => sum + file.length, 0);
+        await button('设置').click();
+        await host.getByRole('radio', { name: 'ZIP' }).click();
+        await page.keyboard.press('Escape');
+        const zipStart = performance.now();
+        await button('另存').click();
+        await host.getByText('已另存 ZIP').waitFor({ timeout: 12000 });
+        const zipMs = Math.round(performance.now() - zipStart);
+        const zipped = (await readdir(base)).find(name => name !== loose);
+        const zip = resolve(base, zipped, 'pack.zip');
+        assert.match(execFileSync('unzip', ['-t', zip], { encoding: 'utf8' }), /No errors detected/);
+        assert.deepEqual(execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).trim().split('\n').sort(), files);
+        const looseImage = PNG.sync.read(await readFile(resolve(base, loose, 'shot.png')));
+        const zipImage = PNG.sync.read(execFileSync('unzip', ['-p', zip, 'shot.png']));
+        assert.deepEqual([zipImage.width, zipImage.height], [looseImage.width, looseImage.height]);
+        assert.match(execFileSync('unzip', ['-p', zip, 'changes.md'], { encoding: 'utf8' }), /Move the first card/);
+        await page.reload();
+        if (!await host.count()) await inject();
+        await button('设置').click();
+        assert.equal(await host.getByRole('radio', { name: 'ZIP' }).getAttribute('aria-checked'), 'true');
+        return { looseBytes, looseMs, zipBytes: (await readFile(zip)).length, zipMs };
       });
     }
     await check('long document uses viewport bitmap and document coordinates', async () => {
