@@ -1,4 +1,5 @@
-import { bounds, contains, isNote, marker, numbered, shift, type Annotation, type Point, type Rect, type Pair } from '../shared/annotations';
+import { t } from '../shared/i18n';
+import { bounds, contains, isNote, numbered, shift, type Annotation, type Point, type Rect, type Pair } from '../shared/annotations';
 
 import { drawFirst, drawPair, pairBounds, pairLabel, pairTitle } from './pair-ink';
 import { maxPixelBytes } from '../shared/capture';
@@ -33,30 +34,71 @@ export function outline(ctx: CanvasRenderingContext2D, r: Rect) {
   ctx.strokeRect(r.x, r.y, r.w, r.h);
 }
 
-const labelFont = '600 14px system-ui';
+export const labelHeight = 34;
+const labelFont = '600 17px system-ui';
+const numberFont = '750 20px system-ui';
+const labelPad = 9;
 
-export function labelWidth(ctx: CanvasRenderingContext2D, text: string) {
-  ctx.font = labelFont;
-  return Math.min(320, Math.ceil(ctx.measureText(text).width) + 14);
+function numberWidth(ctx: CanvasRenderingContext2D, number?: number) {
+  if (number === undefined) return 0;
+  ctx.font = numberFont;
+  return Math.max(labelHeight, Math.ceil(ctx.measureText(String(number)).width) + 15);
 }
 
-export function label(ctx: CanvasRenderingContext2D, at: Point, text: string) {
+export function labelWidth(ctx: CanvasRenderingContext2D, text: string, number?: number) {
+  const badge = numberWidth(ctx, number);
+  ctx.font = labelFont;
+  const max = Math.max(badge + 2 * labelPad + 18, Math.min(480, innerWidth - 8));
+  return text ? Math.min(max, badge + Math.ceil(ctx.measureText(text).width) + 2 * labelPad) : badge;
+}
+
+export function label(ctx: CanvasRenderingContext2D, at: Point, text: string, number?: number) {
+  if (!text && number === undefined) return;
   ctx.save();
-  const w = labelWidth(ctx, text);
+  const w = labelWidth(ctx, text, number);
+  const badge = numberWidth(ctx, number);
+  const top = at.y - labelHeight / 2;
   ctx.fillStyle = '#a51f32';
   ctx.beginPath();
-  ctx.roundRect(at.x, at.y - 12, w, 24, 5);
+  ctx.roundRect(at.x, top, w, labelHeight, 6);
   ctx.fill();
-  ctx.fillStyle = 'white';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, at.x + 7, at.y, w - 14);
+  if (number !== undefined) {
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.roundRect(at.x + 3, top + 3, badge - 6, labelHeight - 6, 4);
+    ctx.fill();
+    ctx.fillStyle = '#a51f32';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(number), at.x + badge / 2, at.y);
+  }
+  if (text) {
+    ctx.fillStyle = '#fff';
+    ctx.font = labelFont;
+    ctx.textAlign = 'left';
+    const width = w - badge - 2 * labelPad;
+    let caption = text;
+    if (ctx.measureText(text).width > width) {
+      const characters = Array.from(text);
+      let low = 0;
+      let high = characters.length;
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        if (ctx.measureText(characters.slice(0, middle).join('') + '…').width <= width) low = middle;
+        else high = middle - 1;
+      }
+      caption = characters.slice(0, low).join('') + '…';
+    }
+    ctx.fillText(caption, at.x + badge + labelPad, at.y);
+  }
   ctx.restore();
 }
 
 export function noteAt(item: Extract<Annotation, { at: Point }>): Point {
   if (item.type === 'callout' && item.target) {
     const { x, y } = item.target.rect;
-    return shift({ x, y: y - 13 < scrollY ? y + 13 : y - 13 }, item.offset ?? { x: 0, y: 0 });
+    const half = labelHeight / 2;
+    return shift({ x, y: y - labelHeight - 2 < scrollY ? y + half + 2 : y - half - 2 }, item.offset ?? { x: 0, y: 0 });
   }
   return item.at;
 }
@@ -67,20 +109,23 @@ export function boundsOf(item: Annotation): Rect {
   return bounds(item.from, item.to);
 }
 
+function labelBounds(ctx: CanvasRenderingContext2D, at: Point, text: string, number?: number): Rect {
+  return { x: at.x, y: at.y - labelHeight / 2, w: labelWidth(ctx, text, number), h: labelHeight };
+}
+
 export function hit(ctx: CanvasRenderingContext2D, items: Annotation[], point: Point) {
   const numbers = new Map(numbered(items).map(item => [item.id, item.n]));
   return items.findLast(item => {
     if (item.type === 'pair') {
-      const text = pairTitle(item, marker(numbers.get(item.id) ?? 1));
-      const width = labelWidth(ctx, text);
+      const text = pairTitle(item);
+      const n = numbers.get(item.id) ?? 1;
+      const width = labelWidth(ctx, text, n);
       const at = pairLabel(item, width);
-      return contains({ ...at, y: at.y - 12, w: width, h: 24 }, point, 4)
+      return contains(labelBounds(ctx, at, text, n), point, 4)
         || contains(item.a.rect, point, 5) || contains(item.b.rect, point, 5);
     }
     if (isNote(item)) {
-      const at = noteAt(item);
-      const text = item.type === 'text' ? item.note : [marker(numbers.get(item.id) ?? 1), item.note].filter(Boolean).join(' ');
-      if (contains({ x: at.x, y: at.y - 12, w: labelWidth(ctx, text), h: 24 }, point, 3)) return true;
+      if (contains(labelBounds(ctx, noteAt(item), item.note, numbers.get(item.id) ?? undefined), point, 3)) return true;
     }
     return contains(boundsOf(item), point, 7);
   });
@@ -91,7 +136,7 @@ export function makeCanvas(shadow: ShadowRoot) {
   canvas.className = 'ink';
   shadow.append(canvas);
   const context = canvas.getContext('2d');
-  if (!context) throw new Error('无法创建标注画布');
+  if (!context) throw new Error(t('canvasFailed'));
   const ctx = context;
   let mode: 'viewport' | 'document' = 'document';
   let size = { width: innerWidth, height: innerHeight };
@@ -109,8 +154,10 @@ export function makeCanvas(shadow: ShadowRoot) {
     canvas.style.position = mode === 'viewport' ? 'fixed' : 'absolute';
     canvas.style.width = `${size.width}px`;
     canvas.style.height = `${size.height}px`;
-    canvas.width = Math.max(1, Math.floor(size.width * ratio));
-    canvas.height = Math.max(1, Math.floor(size.height * ratio));
+    const width = Math.max(1, Math.floor(size.width * ratio));
+    const height = Math.max(1, Math.floor(size.height * ratio));
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
     canvas.dataset.mode = mode;
   }
 
@@ -122,24 +169,26 @@ export function makeCanvas(shadow: ShadowRoot) {
     ctx.strokeStyle = color;
     ctx.lineWidth = 2;
     ctx.lineJoin = 'round';
-    const numbers = new Map(numbered(items).map(item => [item.id, item.n]));
     const ink = preview ? (items.some(item => item.id === preview.id)
       ? items.map(item => item.id === preview.id ? preview : item)
       : [...items, preview]) : items;
+    const numbers = new Map(numbered(ink).map(item => [item.id, item.n]));
     for (const item of ink) {
+      const n = numbers.get(item.id) ?? undefined;
       if (item.type === 'pair') {
-        drawPair(ctx, item, marker(numbers.get(item.id) ?? 1));
+        drawPair(ctx, item, n, item === preview);
       } else if (isNote(item)) {
-        if (item.type === 'callout' && item.target) outline(ctx, item.target.rect);
-        const n = numbers.get(item.id) ?? 1;
-        label(ctx, noteAt(item), item.type === 'text' ? item.note : [marker(n), item.note].filter(Boolean).join(' '));
+        if (item.target) outline(ctx, item.target.rect);
+        label(ctx, noteAt(item), item.note, n);
       } else if (item.type === 'rect') {
         outline(ctx, bounds(item.from, item.to));
       } else {
         arrow(ctx, item.from, item.to);
       }
       if (item.id === selected) {
-        const r = boundsOf(item);
+        const r = isNote(item) && (item.type === 'text' || !item.target)
+          ? labelBounds(ctx, noteAt(item), item.note, n)
+          : boundsOf(item);
         ctx.save();
         ctx.setLineDash([4, 3]);
         ctx.strokeStyle = '#fff';
@@ -150,7 +199,7 @@ export function makeCanvas(shadow: ShadowRoot) {
         ctx.restore();
       }
     }
-    if (relationship?.preview) drawPair(ctx, relationship.preview, '');
+    if (relationship?.preview) drawPair(ctx, relationship.preview, undefined, true);
     else if (relationship) drawFirst(ctx, relationship.first);
     if (hover) {
       ctx.fillStyle = 'rgb(232 64 74 / 13%)';

@@ -1,8 +1,9 @@
+import { t } from './i18n.ts';
 export const actionOptions = {
-  none: '无动作',
-  tab: '聚焦标签页',
-  scheme: '打开 App 协议',
-  shortcuts: '运行快捷指令',
+  none: t('actionNone'),
+  tab: t('actionTab'),
+  scheme: t('actionScheme'),
+  shortcuts: t('actionShortcuts'),
 };
 
 export type AfterCopy =

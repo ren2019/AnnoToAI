@@ -1,3 +1,4 @@
+import { t } from './i18n.ts';
 import type { Draft } from './drafts';
 import type { PageExport } from './export';
 
@@ -42,7 +43,7 @@ async function write(action: (store: IDBObjectStore) => void) {
   const tx = db.transaction('shots', 'readwrite');
   return new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
-    tx.onabort = () => reject(tx.error ?? new Error('截图未保存'));
+    tx.onabort = () => reject(tx.error ?? new Error(t('shotFailed')));
     action(tx.objectStore('shots'));
   });
 }

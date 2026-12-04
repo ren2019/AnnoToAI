@@ -18,5 +18,5 @@ test('latest-per-URL drafts sort by edit time and numbering starts per page', ()
   const pages = drafts.map(draft => pageExport({
     title: draft.title, url: draft.url, capturedAt: draft.updatedAt,
   }, draft.env, draft.items));
-  assert.match(pagesMarkdown(pages, b.url), /## 1\. B[\s\S]*① B[\s\S]*## 2\. A[\s\S]*① A[\s\S]*其余页面的截图需逐页/);
+  assert.match(pagesMarkdown(pages, b.url), /## 1\. B[\s\S]*① B[\s\S]*## 2\. A[\s\S]*① A[\s\S]*Use Copy this page/);
 });

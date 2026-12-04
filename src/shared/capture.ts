@@ -1,3 +1,4 @@
+import { t } from './i18n.ts';
 export async function retryCapture<T>(run: () => Promise<T>, wait = () => new Promise(resolve => setTimeout(resolve, 650))) {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -14,7 +15,7 @@ export const maxEdge = 2048;
 
 export function checkPixelBytes(width: number, height: number) {
   if (!Number.isFinite(width * height) || width < 1 || height < 1 || width * height * 4 > maxPixelBytes) {
-    throw new Error('截图像素内存预计超过 100 MB。请缩小浏览器视口或降低缩放后重试');
+    throw new Error(t('pixelLimit'));
   }
 }
 
@@ -41,7 +42,7 @@ export async function fitPng(png: string) {
   const canvas = document.createElement('canvas');
   try {
     const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) throw new Error('无法缩放截图');
+    if (!ctx) throw new Error(t('resizeShotFailed'));
     let scale = 1;
     for (let round = 0; round <= 3; round++) {
       const size = outputSize(width, height, scale);
@@ -55,7 +56,7 @@ export async function fitPng(png: string) {
       if (scale <= 0.5) break;
       scale = Math.max(0.5, scale * Math.sqrt(budget / bytes) * 0.98);
     }
-    throw new Error('截图超过图片字节预算。请缩小浏览器视口后重试');
+    throw new Error(t('imageBudget'));
   } finally {
     image.close();
     canvas.width = canvas.height = 0;

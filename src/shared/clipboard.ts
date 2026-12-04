@@ -1,9 +1,10 @@
+import { t } from './i18n.ts';
 import type { PageExport } from './export';
 
 export type ExportBundle = { data: PageExport; text: string; png: string };
 
 export async function copyBundle(bundle: Promise<ExportBundle>) {
-  if (!navigator.clipboard || typeof ClipboardItem === 'undefined') throw new Error('此页面不支持图文剪贴板');
+  if (!navigator.clipboard || typeof ClipboardItem === 'undefined') throw new Error(t('clipboardUnavailable'));
   const image = bundle.then(async ({ png }) => (await fetch(png)).blob());
   const text = bundle.then(({ text }) => new Blob([text], { type: 'text/plain' }));
   // Call write before awaiting capture so Chromium can consume this click's activation.
@@ -21,7 +22,7 @@ export function writeText(text: string, container: HTMLElement) {
   container.append(input);
   try {
     input.select();
-    if (!document.execCommand('copy')) throw new Error('浏览器拒绝了文字复制');
+    if (!document.execCommand('copy')) throw new Error(t('clipboardDenied'));
     return Promise.resolve();
   } finally {
     input.remove();
@@ -29,7 +30,7 @@ export function writeText(text: string, container: HTMLElement) {
 }
 
 export async function copyWhenReady(text: Promise<string>) {
-  if (!navigator.clipboard || typeof ClipboardItem === 'undefined') throw new Error('此页面不支持延迟复制路径');
+  if (!navigator.clipboard || typeof ClipboardItem === 'undefined') throw new Error(t('delayedPathUnavailable'));
   const value = text.then(path => new Blob([path], { type: 'text/plain' }));
   void value.catch(() => undefined);
   await navigator.clipboard.write([new ClipboardItem({ 'text/plain': value })]);

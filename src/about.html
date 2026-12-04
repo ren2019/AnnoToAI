@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AnnoToAI</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --border: #d6dce5;
+      --muted: #526075;
+      font: 16px/1.6 system-ui, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --border: #465268; --muted: #b2c1d5; }
+    }
+    main {
+      max-width: 30rem;
+      margin: min(12vh, 6rem) auto;
+      padding: clamp(1.25rem, 5vw, 2rem);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    header { display: flex; align-items: center; gap: 1rem; }
+    h1, header p { margin: 0; }
+    h1 { font-size: 1.65rem; line-height: 1.3; }
+    .version { color: var(--muted); font-size: 0.875rem; }
+    .slogan { font-weight: 700; font-size: 1.25rem; margin-bottom: 0; }
+    nav { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: 0.75rem; }
+    .icon-link { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 6px; }
+    .icon-link:hover { background: color-mix(in srgb, CanvasText 8%, Canvas); }
+    @media (prefers-color-scheme: dark) { .icon-link img { filter: invert(1); } }
+    a { color: LinkText; text-underline-offset: 0.18em; }
+  </style>
+  <script src="about.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="icons/dark/idle-32.png">
+        <img src="icons/light/idle-48.png" width="48" height="48" alt="">
+      </picture>
+      <div>
+        <h1>AnnoToAI</h1>
+        <p class="version" id="version"></p>
+      </div>
+    </header>
+    <p class="slogan" data-message="aboutTagline"></p>
+    <p data-message="aboutSummary"></p>
+    <nav>
+      <a id="repository" class="icon-link" data-label="github" target="_blank" rel="noopener noreferrer"><img src="about/github.svg" width="16" height="16" alt=""></a>
+      <a id="issues" class="icon-link" data-label="reportIssue" target="_blank" rel="noopener noreferrer"><img src="about/issue.svg" width="16" height="16" alt=""></a>
+      <a href="THIRD-PARTY-LICENSES.md" data-message="licenses" target="_blank" rel="noopener"></a>
+    </nav>
+  </main>
+</body>
+</html>

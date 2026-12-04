@@ -1,6 +1,7 @@
+import { t } from '../shared/i18n';
 import magpie from '@magpie-ui/react/styles.css?inline';
 import { createRoot } from 'react-dom/client';
-import { App, type Tool } from './App';
+import { App, type Panel, type Tool } from './App';
 import { boundsOf, makeCanvas, hit } from './canvas';
 import layout from './overlay.css?inline';
 import { waitForPaint } from './wait-for-paint';
@@ -34,6 +35,7 @@ function open() {
   const theme = matchMedia('(prefers-color-scheme: dark)');
   content.dataset.theme = theme.matches ? 'dark' : 'light';
   content.className = 'ui';
+  content.lang = t('languageTag');
   content.dataset.font = 'system';
   document.documentElement.append(host);
   const surface = makeCanvas(shadow);
@@ -61,41 +63,47 @@ function open() {
   let hover: Rect | undefined;
   let hovered: Element | null = null;
   let pendingHover: Point | undefined;
+  let needsPaint = false;
   let frame = 0;
   let busy = false;
   let status = '';
-  let fallback: { label: string; text: string } | null = null;
+  let fallback: { kind: 'copyText' | 'copyPath'; text: string } | null = null;
   let capturing = false;
   let settings = defaults;
   let pendingSettings = 0;
-  let panel: 'settings' | 'list' | null = null;
+  let panel: Panel | null = null;
 
   function refresh() {
-    root.render(<App tool={tool} choose={choose} editing={editing} finishNote={finishNote} exit={exit}
-      copy={() => copy(false)} copyAll={() => copy(true)} copyFallback={fallback ? { label: fallback.label, run: copyFallback } : null} busy={busy || loading} status={status} save={save} settings={settings} updateSettings={updateSettings}
+    root.render(<App tool={tool} choose={choose} editing={editing} previewNote={previewNote} finishNote={finishNote} exit={exit}
+      copy={() => copy(false)} copyAll={() => copy(true)} copyFallback={fallback ? { label: t(fallback.kind), run: copyFallback } : null} busy={busy || loading} status={status} save={save} settings={settings} updateSettings={updateSettings}
       saveAll={saveAll} captureShot={captureShot} missing={missing}
-      shotState={shotRevision && shotRevision === revision ? '本页截图已采集' : shotRevision ? '本页草稿已更新，需要补拍' : '本页截图待采集'}
+      tooltipContainer={content}
+      shotState={shotRevision && shotRevision === revision ? t('shotCurrent') : shotRevision ? t('shotOutdated') : t('shotPending')}
       panel={panel} togglePanel={togglePanel} items={items} canUndo={history.canUndo} canRedo={history.canRedo}
       undo={() => replay('undo')} redo={() => replay('redo')} locate={focusItem} remove={remove} clear={() => commit([])} />);
   }
 
-  function paint() {
+  function paint(hoverOnly = false) {
+    if (!hoverOnly) needsPaint = true;
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
+      const repaint = needsPaint;
+      needsPaint = false;
       if (capturing) return;
       if (pendingHover) {
         const candidate = elementAt(surface.canvas, pendingHover);
         pendingHover = undefined;
-        if (candidate === hovered && !drag) return;
-        hovered = candidate;
-        const rect = pickRect(candidate);
-        hover = rect && tool === 'callout' ? documentRect(rect) : undefined;
-        pairPreview = first && candidate && candidate !== first.element && rect
-          ? makePair(first.anchor, anchor(candidate, rect), 'preview')
-          : undefined;
+        if (candidate !== hovered) {
+          hovered = candidate;
+          const rect = pickRect(candidate);
+          hover = rect && (tool !== 'pair' || !first) ? documentRect(rect) : undefined;
+          pairPreview = first && candidate && candidate !== first.element && rect
+            ? makePair(first.anchor, anchor(candidate, rect), 'preview')
+            : undefined;
+        } else if (!repaint) return;
       }
-      surface.paint(items, drag, hover, selected, first ? { first: first.anchor.rect, preview: pairPreview } : undefined);
+      surface.paint(items, drag ?? editing ?? undefined, hover, selected, first ? { first: first.anchor.rect, preview: pairPreview } : undefined);
     });
   }
 
@@ -112,7 +120,7 @@ function open() {
       await waitForPaint(signal);
       const { png, zoom } = await send<Capture>({ type: 'capture' });
       if (signal.aborted || page.url !== location.href || viewportSignature() !== viewport) {
-        throw new Error('截图已取消：页面或视口已改变');
+        throw new Error(t('viewportChanged'));
       }
       const data = pageExport(page, environment(mode, zoom), annotations);
       return { data, png: await fitPng(png), text: markdown(data) };
@@ -149,15 +157,15 @@ function open() {
       if (capture.status === 'rejected') {
         status = errorText(capture.reason);
       } else if (clipboard.status === 'fulfilled') {
-        status = '已复制图片和文字';
+        status = t('copiedBundle');
         runAfterCopy();
       } else if (!signal.aborted) {
-        fallback = { label: '复制文字', text: capture.value.text };
+        fallback = { kind: 'copyText', text: capture.value.text };
         try {
           await send<string>({ type: 'save', format: 'files', files: [{ name: 'shot.png', url: capture.value.png }] });
-          status = '图文复制失败，截图已下载。点「复制文字」继续';
+          status = t('copyImageDownloaded');
         } catch (error) {
-          status = '图文复制失败，截图无法下载。' + errorText(error);
+          status = t('copyImageFailed', errorText(error));
         }
       }
     }).finally(() => {
@@ -180,8 +188,8 @@ function open() {
     try {
       await writeText(pending.text, content);
       fallback = null;
-      status = pending.label === '复制路径' ? '已复制绝对路径' : '已复制文字';
-      if (pending.label === '复制文字') runAfterCopy();
+      status = pending.kind === 'copyPath' ? t('copiedPath') : t('copiedText');
+      if (pending.kind === 'copyText') runAfterCopy();
     } catch (error) {
       status = errorText(error);
     }
@@ -202,7 +210,7 @@ function open() {
         if (result.type === 'saved') return result.path;
         missing = result.pages;
         panel = null;
-        throw new Error(`有 ${missing.length} 页需要补拍，未写入文件`);
+        throw new Error(t('needShots', missing.length));
       });
     saveSelection(path);
   }
@@ -215,12 +223,12 @@ function open() {
     fallback = null;
     missing = [];
     void Promise.all([collect(), writes]).then(([{ png, data }]) => {
-      if (revision !== currentRevision) throw new Error('草稿已更新，请重新采集截图');
+      if (revision !== currentRevision) throw new Error(t('retryDraftShot'));
       return send({ type: 'record-shot', shot: { url: data.page.url, revision: currentRevision, png, data } });
     }).then(() => {
       if (revision === currentRevision) {
         shotRevision = currentRevision;
-        status = '已采集本页截图';
+        status = t('capturedPage');
       }
     }, error => { status = errorText(error); }).finally(() => {
       busy = false;
@@ -241,12 +249,12 @@ function open() {
         status = errorText(result.reason);
         return;
       }
-      status = format === 'zip' ? '已另存 ZIP' : '已另存散文件';
+      status = format === 'zip' ? t('savedZip') : t('savedLoose');
       if (copyPath) {
-        if (clipboard.status === 'fulfilled') status += '，已复制绝对路径';
+        if (clipboard.status === 'fulfilled') status = t('savedCopiedPath', status);
         else {
-          status += '。点「复制路径」继续';
-          fallback = { label: '复制路径', text: result.value };
+          status = t('savedRetryPath', status);
+          fallback = { kind: 'copyPath', text: result.value };
         }
       }
     }).finally(() => {
@@ -277,6 +285,7 @@ function open() {
     missing = [];
     editing = null;
     refresh();
+    paint();
   }
 
   function choose(next: Tool) {
@@ -286,12 +295,15 @@ function open() {
     selected = undefined;
     editing = null;
     first = null;
-    pairPreview = undefined;
-    hover = undefined;
-    hovered = null;
-    pendingHover = undefined;
+    clearHover();
     surface.canvas.style.cursor = next === 'select' ? 'default' : 'crosshair';
     refresh();
+    paint();
+  }
+
+  function previewNote(value: string) {
+    if (!editing) return;
+    editing = { ...editing, note: value };
     paint();
   }
 
@@ -319,7 +331,7 @@ function open() {
   function badge(active = true) {
     void send<number>({ type: 'badge', active, count: items.length }).then(value => { zoom = value; }, () => {
       if (!signal.aborted && !chrome.runtime?.id) {
-        status = '扩展已更新，请刷新此页后重新开启标注';
+        status = t('extensionUpdated');
         refresh();
       }
     });
@@ -339,7 +351,7 @@ function open() {
       }
     });
     void writes.catch(error => {
-      status = '草稿未保存。' + errorText(error);
+      status = t('draftFailed', errorText(error));
       if (!signal.aborted) refresh();
     });
     if (!items.some(item => item.id === selected)) selected = undefined;
@@ -377,7 +389,7 @@ function open() {
   canvas.addEventListener('pointerdown', event => {
     if (event.button !== 0 || editing || busy || loading) return;
     if (!chrome.runtime?.id) {
-      status = '扩展已更新，请刷新此页后重新开启标注';
+      status = t('extensionUpdated');
       refresh();
       return;
     }
@@ -396,10 +408,12 @@ function open() {
       const item = hit(surface.ctx, items, point);
       selected = item?.id;
       if (item) {
+        clearHover();
         moving = { item, from: point };
         canvas.setPointerCapture(event.pointerId);
       }
     } else if (tool === 'pair') {
+      clearHover();
       const element = elementAt(canvas, clientPoint(event));
       const rect = pickRect(element);
       if (!element || !rect) {
@@ -417,7 +431,7 @@ function open() {
       const element = event.altKey ? null : elementAt(canvas, clientPoint(event));
       const rect = pickRect(element);
       editing = { id: newId(), type: tool, at: point, target: element && rect ? anchor(element, rect) : null, note: '' };
-      hover = undefined;
+      clearHover();
       refresh();
     }
     paint();
@@ -427,13 +441,20 @@ function open() {
       const point = documentPoint(event);
       drag = moved(moving.item, { x: point.x - moving.from.x, y: point.y - moving.from.y });
     } else if (drag?.type === 'rect' || drag?.type === 'arrow') drag = { ...drag, to: documentPoint(event) };
-    else if ((tool === 'pair' && first) || (tool === 'callout' && !editing && !event.altKey)) pendingHover = clientPoint(event);
+    else if (!editing && (tool === 'select' || tool === 'pair' || (!event.altKey && (tool === 'callout' || tool === 'text')))) {
+      pendingHover = clientPoint(event);
+      paint(true);
+      return;
+    } else if (pendingHover || hover) clearHover();
     else return;
     paint();
   }, { signal });
-  canvas.addEventListener('pointerleave', () => {
+  function clearHover() {
     hovered = null;
     hover = pendingHover = pairPreview = undefined;
+  }
+  canvas.addEventListener('pointerleave', () => {
+    clearHover();
     paint();
   }, { signal });
   canvas.addEventListener('pointerup', event => {
@@ -455,17 +476,28 @@ function open() {
     const item = hit(surface.ctx, items, { x: event.clientX + scrollX, y: event.clientY + scrollY });
     if (item && isComment(item)) {
       editing = item;
+      clearHover();
       refresh();
+      paint();
     }
   }, { signal });
   window.addEventListener('keydown', event => {
+    if (event.key === 'Alt' && (tool === 'text' || tool === 'callout') && (hover || pendingHover)) {
+      clearHover();
+      paint();
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       if (editing) finishNote(null);
-      else if (panel || missing.length) togglePanel(null);
+      else if (panel || missing.length) {
+        if (panel === 'about' && shadow.activeElement?.closest('#annotoai-about')) {
+          shadow.querySelector<HTMLButtonElement>('.about-toggle')?.focus({ preventScroll: true });
+        }
+        togglePanel(null);
+      }
       else if (first) {
         first = null;
-        pairPreview = undefined;
+        clearHover();
         paint();
       }
       else if (selected) { selected = undefined; paint(); }
@@ -533,18 +565,18 @@ function open() {
   window.addEventListener('focus', () => { if (!editing && !busy) void restore(route); }, { signal });
   window.addEventListener('pageshow', () => { syncRoute(); void restore(route); }, { signal });
 
-  window.addEventListener('resize', () => { surface.resize(); paint(); }, { signal });
+  window.addEventListener('resize', () => { surface.resize(); clearHover(); paint(); }, { signal });
   window.addEventListener('scroll', () => {
-    hover = pendingHover = undefined;
-    hovered = null;
-    pairPreview = undefined;
-    if (surface.mode === 'viewport' || tool === 'callout' || tool === 'pair') paint();
+    const repaint = hover || pairPreview || surface.mode === 'viewport' || tool === 'callout';
+    clearHover();
+    if (repaint) paint();
   }, { signal, passive: true });
   theme.addEventListener('change', () => { content.dataset.theme = theme.matches ? 'dark' : 'light'; }, { signal });
   const observer = new ResizeObserver(() => { surface.resize(); paint(); });
   observer.observe(document.documentElement);
   signal.addEventListener('abort', () => observer.disconnect(), { once: true });
   close = exit;
+  badge();
   void restore(route);
   const settingsListener: Parameters<typeof chrome.storage.local.onChanged.addListener>[0] = changes => {
     if (changes.settings && pendingSettings === 0) {

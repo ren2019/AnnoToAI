@@ -22,6 +22,6 @@ test('relation axes use nearest edges, including diagonal, touching and nested e
   assert.equal(overlap.contains, true);
   assert.deepEqual(overlap.sizeDelta, { w: -70, h: -20 });
   assert.equal(overlap.bbox, true);
-  assert.equal(relationText(overlap), '重叠 30×40px');
+  assert.equal(relationText(overlap), 'Overlap 30×40px');
   assert.deepEqual(measure(a, a, at).overlap, { w: 100, h: 60 });
 });

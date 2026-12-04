@@ -1,6 +1,6 @@
 import { bounds, shift, type Pair, type Point, type Rect } from '../shared/annotations';
 import { alignmentText, intersect, relationText } from '../shared/relation';
-import { arrow, label, labelWidth, outline } from './canvas';
+import { arrow, label, labelHeight, labelWidth, outline } from './canvas';
 
 function nearest(a: Rect, b: Rect) {
   function axis(a1: number, a2: number, b1: number, b2: number) {
@@ -20,14 +20,15 @@ export function pairLabel(item: Pair, textWidth: number) {
   const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
   const all = pairBounds(item);
   const x = Math.max(scrollX + 4, Math.min(scrollX + innerWidth - textWidth - 4, middle.x - textWidth / 2));
-  const above = all.y - 15;
-  const below = all.y + all.h + 15;
-  const fits = (y: number) => y >= scrollY + 13 && y <= scrollY + innerHeight - 13;
+  const half = labelHeight / 2;
+  const above = all.y - half - 3;
+  const below = all.y + all.h + half + 3;
+  const fits = (y: number) => y >= scrollY + half && y <= scrollY + innerHeight - half;
   const free = [a.rect, b.rect].every(r => {
-    const overlap = intersect(r, { x, y: middle.y - 12, w: textWidth, h: 24 });
+    const overlap = intersect(r, { x, y: middle.y - half, w: textWidth, h: labelHeight });
     return overlap.w <= 0 || overlap.h <= 0;
   });
-  const y = fits(middle.y) && free ? middle.y : fits(above) ? above : fits(below) ? below : Math.max(scrollY + 13, Math.min(scrollY + innerHeight - 13, middle.y));
+  const y = fits(middle.y) && free ? middle.y : fits(above) ? above : fits(below) ? below : Math.max(scrollY + half, Math.min(scrollY + innerHeight - half, middle.y));
   return shift({ x, y }, item.offset ?? { x: 0, y: 0 });
 }
 
@@ -39,21 +40,25 @@ export function pairBounds(item: Pair) {
   );
 }
 
-function drawAnchor(ctx: CanvasRenderingContext2D, rect: Rect, name: string, corner: 'left' | 'right') {
+function drawAnchor(ctx: CanvasRenderingContext2D, rect: Rect, name: string, corner: 'left' | 'right', highlight = false) {
+  if (highlight) {
+    ctx.fillStyle = 'rgb(232 64 74 / 17%)';
+    ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+  }
   outline(ctx, rect);
   const x = corner === 'left' ? rect.x : rect.x + rect.w - labelWidth(ctx, name);
-  label(ctx, { x, y: Math.max(scrollY + 12, rect.y + 12) }, name);
+  label(ctx, { x, y: Math.max(scrollY, rect.y) + labelHeight / 2 }, name);
 }
 
-export function pairTitle(item: Pair, prefix: string) {
-  return [prefix, relationText(item.relation), ...alignmentText(item.relation)].filter(Boolean).join(' · ');
+export function pairTitle(item: Pair) {
+  return [relationText(item.relation), ...alignmentText(item.relation), item.note].filter(Boolean).join(' · ');
 }
 
-export function drawPair(ctx: CanvasRenderingContext2D, item: Pair, prefix: string) {
+export function drawPair(ctx: CanvasRenderingContext2D, item: Pair, number?: number, highlight = false) {
   const { a, b, relation } = item;
-  const title = pairTitle(item, prefix);
-  drawAnchor(ctx, a.rect, 'A', 'left');
-  drawAnchor(ctx, b.rect, 'B', 'right');
+  const title = pairTitle(item);
+  drawAnchor(ctx, a.rect, 'A', 'left', highlight);
+  drawAnchor(ctx, b.rect, 'B', 'right', highlight);
   if (relation.overlap) {
     const r = intersect(a.rect, b.rect);
     ctx.save();
@@ -88,7 +93,7 @@ export function drawPair(ctx: CanvasRenderingContext2D, item: Pair, prefix: stri
     }
   }
   ctx.restore();
-  label(ctx, pairLabel(item, labelWidth(ctx, title)), title);
+  label(ctx, pairLabel(item, labelWidth(ctx, title, number)), title, number);
 }
 
 function stroke(ctx: CanvasRenderingContext2D, from: Point, to: Point) {
@@ -99,5 +104,5 @@ function stroke(ctx: CanvasRenderingContext2D, from: Point, to: Point) {
 }
 
 export function drawFirst(ctx: CanvasRenderingContext2D, rect: Rect) {
-  drawAnchor(ctx, rect, 'A', 'left');
+  drawAnchor(ctx, rect, 'A', 'left', true);
 }

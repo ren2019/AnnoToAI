@@ -15,3 +15,13 @@ test('settings default to files and no action and reject unsafe or incomplete ta
   assert.equal(actionTarget({ action: 'shortcuts', target: 'shortcuts://run-shortcut?name=Demo' }), 'shortcuts://run-shortcut?name=Demo');
   assert.equal(actionTarget({ action: 'shortcuts', target: 'shortcuts://run-shortcut?name=Demo&x-success=https://example.com' }), null);
 });
+
+test('toolbar position restores a dock edge or a valid viewport-relative position', () => {
+  assert.deepEqual(readSettings({}).toolbarPosition, { kind: 'bottom' });
+  for (const position of [{ kind: 'top' }, { kind: 'bottom' }, { kind: 'floating', x: 0, y: 1 }]) {
+    assert.deepEqual(readSettings({ toolbarPosition: position }).toolbarPosition, position);
+  }
+  for (const x of [undefined, '0.5', NaN, Infinity, -0.1, 1.1]) {
+    assert.deepEqual(readSettings({ toolbarPosition: { kind: 'floating', x, y: 0.5 } }).toolbarPosition, { kind: 'bottom' });
+  }
+});

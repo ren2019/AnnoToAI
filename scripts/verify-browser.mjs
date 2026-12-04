@@ -25,6 +25,7 @@ await writeFile(resolve(profile, 'Default/Preferences'), JSON.stringify({
 const dist = resolve('dist');
 const headed = process.env.ANNOTOAI_HEADED === '1' || process.env.ANNOTOAI_NATIVE === '1';
 const native = process.env.ANNOTOAI_NATIVE === '1';
+const locale = process.env.ANNOTOAI_LOCALE || 'zh-CN';
 const certPath = resolve(profile, 'fixture.crt');
 const keyPath = resolve(profile, 'fixture.key');
 execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
@@ -64,13 +65,14 @@ async function startChromium(windowed, installByFlag) {
   await rm(portFile, { force: true });
   chrome = spawn(process.env.ANNOTOAI_CHROMIUM || chromium.executablePath(), [
     `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
+    `--lang=${locale}`,
     `--ignore-certificate-errors-spki-list=${spki}`,
     '--disable-background-networking', '--disable-component-update', '--no-proxy-server',
     ...(!windowed ? ['--headless=new', '--force-device-scale-factor=2'] : []),
     ...(installByFlag ? [`--load-extension=${dist}`] : []),
     ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
-    '--window-size=1460,1070', 'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+    '--window-size=1460,1070', ...(process.platform === 'darwin' ? ['-AppleLanguages', `(${locale})`] : ['about:blank']),
+  ], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, LANGUAGE: locale.replace('-', '_') } });
   chrome.stderr.on('data', data => { chromeErrors = (chromeErrors + data).slice(-8000); });
   const devtools = await poll(() => readFile(portFile, 'utf8'));
   browser = await chromium.connectOverCDP(`http://127.0.0.1:${devtools.split('\n')[0]}`, { noDefaults: true });
@@ -148,6 +150,72 @@ try {
   const nativeAction = () => promisify(execFile)('swift', ['scripts/browser-action.swift', String(chrome.pid)], { timeout: 20000 });
   const nativeShortcut = () => promisify(execFile)('osascript', ['scripts/browser-shortcut.applescript', String(chrome.pid)], { timeout: 10000 });
   const pressEscape = () => page.keyboard.press('Escape');
+  if (locale !== 'zh-CN') {
+    await check('browser language localizes toolbar, editor, settings, export and about', async () => {
+      const language = await worker.evaluate(() => chrome.i18n.getUILanguage());
+      const english = locale.startsWith('en');
+      assert.ok(english ? language.startsWith('en') : /^zh[-_]TW$/i.test(language), language);
+      await page.evaluate(() => { document.documentElement.lang = 'ja'; });
+      await inject();
+      const button = name => host.getByRole('button', { name, exact: true });
+      const toolbar = host.getByRole('toolbar', { name: english ? 'AnnoToAI annotation tools' : 'AnnoToAI 標註工具' });
+      await toolbar.waitFor();
+      const settings = button(english ? 'Settings' : '設定');
+      await settings.click();
+      await host.getByRole('combobox', { name: english ? 'Toolbar position' : '工具列位置' }).waitFor();
+      await pressEscape();
+      await button(english ? 'About AnnoToAI' : '關於 AnnoToAI').click();
+      const aboutPanel = host.getByRole('region', { name: english ? 'About AnnoToAI' : '關於 AnnoToAI' });
+      await aboutPanel.getByText(english ? 'Show AI exactly where.' : '就這裡，標給 AI 看。').waitFor();
+      await poll(() => aboutPanel.locator('picture img').evaluate(img => img.naturalWidth));
+      await pressEscape();
+      const callout = button(english ? 'Numbered callout' : '編號');
+      await callout.hover();
+      await host.getByRole('tooltip').filter({ hasText: english ? 'Alt-click' : '自由放置' }).waitFor();
+      await callout.click();
+      const card = await page.locator('.card').first().boundingBox();
+      await page.mouse.click(card.x + card.width / 2, card.y + card.height / 2);
+      await host.getByRole('textbox', { name: english ? 'Note (optional)' : '備註（可選）' }).fill('Example note');
+      await button(english ? 'Confirm' : '確認').click();
+      await button(english ? 'Save as' : '另存').click();
+      await host.getByText(english ? 'Separate files saved' : '已另存散檔案', { exact: true }).waitFor();
+      const [saved] = await readdir(resolve(downloads, 'AnnoToAI'));
+      const text = await readFile(resolve(downloads, 'AnnoToAI', saved, 'changes.md'), 'utf8');
+      assert.ok(text.startsWith(english ? '# UI change request' : '# 介面改動請求'), text);
+      assert.match(text, /① Example note/);
+      await page.screenshot({ path: resolve(out, 'toolbar-localized.png') });
+      const about = await context.newPage();
+      try {
+        await about.goto(`chrome-extension://${id}/about.html`);
+        await about.getByRole('link', { name: english ? 'GitHub source' : 'GitHub 原始碼' }).waitFor();
+        assert.equal(await about.locator('html').getAttribute('lang'), english ? 'en' : 'zh-TW');
+      } finally {
+        await about.close();
+      }
+      assert.deepEqual(errors, []);
+      return { language };
+    });
+  } else {
+  if (headed) {
+    await check('browser appearance updates the toolbar theme without an active overlay', async () => {
+      await poll(() => worker.evaluate(async () =>
+        (await chrome.storage.session.get('toolbar-theme-probe'))['toolbar-theme-probe']));
+      const appearance = await context.newPage();
+      try {
+        await appearance.goto('chrome://settings/appearance');
+        const mode = appearance.locator('#colorSchemeModeSelect');
+        for (const [value, dark] of [['1', false], ['2', true], ['1', false]]) {
+          await mode.selectOption(value);
+          await page.bringToFront();
+          await poll(async () => (await worker.evaluate(async () =>
+            (await chrome.storage.session.get('toolbar-dark'))['toolbar-dark'])) === dark);
+        }
+      } finally {
+        await appearance.close();
+        await page.bringToFront();
+      }
+    });
+  }
   if (native) {
     await check('native toolbar action and registered keyboard shortcut toggle the same overlay', async () => {
       const commands = await worker.evaluate(() => chrome.commands.getAll());
@@ -207,6 +275,128 @@ try {
     await host.waitFor({ state: 'detached' });
     await page.reload();
     await host.waitFor({ state: 'detached' });
+    assert.deepEqual(errors, []);
+  });
+  await check('toolbar tooltips and inline about work alongside the browser action state', async () => {
+    await page.goto(origin + '/about-entry');
+    const manifest = await worker.evaluate(() => chrome.runtime.getManifest());
+    const tabId = await worker.evaluate(async url => (await chrome.tabs.query({ url }))[0].id, page.url());
+    await worker.evaluate(() => {
+      const setIcon = chrome.action.setIcon.bind(chrome.action);
+      const applied = new Map();
+      chrome.action.setIcon = async details => {
+        await setIcon(details);
+        applied.set(details.tabId, details.path);
+      };
+      globalThis.readToolbarIcon = tabId => applied.get(tabId);
+      globalThis.restoreToolbarIcon = () => { chrome.action.setIcon = setIcon; };
+    });
+    const settings = host.getByRole('button', { name: '设置' });
+    const toolbar = host.getByRole('toolbar');
+    const info = toolbar.getByRole('button', { name: '关于 AnnoToAI', exact: true });
+    const about = host.getByRole('region', { name: '关于 AnnoToAI' });
+    const position = host.getByRole('combobox', { name: '工具栏位置' });
+    const checkAboutPlacement = async side => {
+      const [card, trigger, bar, viewport] = await Promise.all([
+        about.boundingBox(), info.boundingBox(), toolbar.boundingBox(), page.evaluate(() => innerWidth),
+      ]);
+      assert.ok(Math.abs(card.x + card.width - trigger.x - trigger.width) <= 1);
+      assert.ok(card.x >= 0 && card.x + card.width <= viewport);
+      assert.ok(side === 'above' ? card.y + card.height < bar.y : card.y > bar.y + bar.height);
+    };
+    const iconPath = async (theme, state) => poll(() => worker.evaluate(async ({ tabId, theme, state }) => {
+      const path = globalThis.readToolbarIcon(tabId);
+      return path?.[16] === `icons/${theme}/${state}-16.png` && path[32] === `icons/${theme}/${state}-32.png`;
+    }, { tabId, theme, state }));
+    try {
+      await page.emulateMedia({ colorScheme: 'light' });
+      await poll(async () => (await worker.evaluate(async () =>
+        (await chrome.storage.session.get('toolbar-dark'))['toolbar-dark'])) === false);
+      await inject();
+      await iconPath('light', 'active');
+      assert.equal(await worker.evaluate(tabId => chrome.action.getTitle({ tabId }), tabId), 'AnnoToAI · 退出标注');
+      const buttons = [
+        ['移动工具栏', '拖动手柄'], ['选择', '高亮元素'], ['矩形', '拖动框出'],
+        ['箭头', '从起点拖到'], ['编号', '添加编号'], ['文字', '添加说明'], ['关系', '测量关系'],
+        ['撤销', '撤销上一步'], ['重做', '恢复撤销'], ['本页标注列表', '查看本页标注'],
+        ['复制本页', '复制当前截图'], ['复制全部', '汇总各页标注'], ['另存', '保存本页截图'],
+        ['设置', '调整工具栏位置'], ['关于 AnnoToAI', '关于 AnnoToAI'], ['退出标注', '草稿保留'],
+      ];
+      assert.deepEqual(await toolbar.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))),
+        buttons.map(([name]) => name));
+      for (const [name, hint] of buttons) {
+        const bounds = await toolbar.getByRole('button', { name, exact: true }).boundingBox();
+        await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+        await host.locator('.toolbar-tip').filter({ hasText: hint }).waitFor();
+      }
+      await page.mouse.move(500, 400);
+      const measure = toolbar.getByRole('button', { name: '关系' });
+      assert.equal(await measure.locator('svg.lucide-ruler').count(), 1);
+      await measure.focus();
+      await host.getByRole('tooltip').filter({ hasText: '测量关系' }).waitFor();
+      await page.screenshot({ path: resolve(out, 'toolbar-tooltip.png') });
+      const closedColor = await settings.evaluate(node => getComputedStyle(node).color);
+      await settings.click();
+      assert.equal(await settings.getAttribute('aria-expanded'), 'true');
+      assert.notEqual(await settings.evaluate(node => getComputedStyle(node).color), closedColor);
+      assert.equal(await settings.evaluate(node => getComputedStyle(node).borderTopColor), 'rgb(232, 64, 74)');
+      const pageCount = context.pages().length;
+      await info.click();
+      await about.getByText(`v${manifest.version}`, { exact: true }).waitFor();
+      await about.getByText('就这儿，标给 AI 看。', { exact: true }).waitFor();
+      await poll(() => about.locator('picture img').evaluate(img => img.naturalWidth));
+      assert.equal(context.pages().length, pageCount);
+      assert.equal(await settings.getAttribute('aria-expanded'), 'false');
+      assert.equal(await info.getAttribute('aria-expanded'), 'true');
+      const sourceLink = about.getByRole('link', { name: 'GitHub 源码' });
+      assert.equal(await sourceLink.getAttribute('href'), manifest.homepage_url);
+      const issueLink = about.getByRole('link', { name: '反馈问题' });
+      assert.equal(await issueLink.getAttribute('href'), `${manifest.homepage_url}/issues`);
+      assert.deepEqual(await Promise.all([sourceLink.innerText(), issueLink.innerText()]), ['', '']);
+      assert.equal((await sourceLink.boundingBox()).y, (await issueLink.boundingBox()).y);
+      await checkAboutPlacement('above');
+      await page.screenshot({ path: resolve(out, 'toolbar-about.png') });
+      await sourceLink.focus();
+      await pressEscape();
+      await about.waitFor({ state: 'detached' });
+      assert.equal(await info.getAttribute('aria-expanded'), 'false');
+      assert.equal(await info.evaluate(node => node.getRootNode().activeElement === node), true);
+      await info.click();
+      await about.waitFor();
+      await page.mouse.click(500, 400);
+      await about.waitFor({ state: 'detached' });
+      await settings.click();
+      await position.selectOption('top');
+      const cdp = await context.newCDPSession(page);
+      try {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 760, deviceScaleFactor: 2, mobile: false });
+        await page.waitForFunction(() => innerWidth === 360);
+        await info.click();
+        await about.waitFor();
+        await checkAboutPlacement('below');
+        await page.screenshot({ path: resolve(out, 'toolbar-about-narrow.png') });
+      } finally {
+        await cdp.send('Emulation.clearDeviceMetricsOverride');
+        await cdp.detach();
+      }
+      await settings.click();
+      await position.selectOption('bottom');
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await iconPath('dark', 'active');
+      await poll(async () => (await settings.evaluate(node => getComputedStyle(node).borderTopColor)) === 'rgb(93, 225, 194)');
+      await pressEscape();
+      assert.equal(await settings.getAttribute('aria-expanded'), 'false');
+      await host.getByRole('button', { name: '退出标注' }).click();
+      await host.waitFor({ state: 'detached' });
+      await iconPath('dark', 'idle');
+      assert.equal(await worker.evaluate(tabId => chrome.action.getTitle({ tabId }), tabId), 'AnnoToAI · 标注此页');
+      await page.emulateMedia({ colorScheme: 'light' });
+      await iconPath('light', 'idle');
+    } finally {
+      await worker.evaluate(() => globalThis.restoreToolbarIcon());
+      await page.emulateMedia({ colorScheme: null });
+      await page.goto(origin);
+    }
     assert.deepEqual(errors, []);
   });
   if (process.env.ANNOTOAI_STAGE !== '01') {
@@ -283,7 +473,7 @@ try {
         const payload = await paste();
         const image = Buffer.from(payload.find(item => item.type === 'image/png').bytes);
         const text = payload.find(item => item.type === 'text/plain').text;
-        assert.match(text, /① Move the first card[\s\S]*Selector: .*nth-of-type\(1\)[\s\S]*② Free point/);
+        assert.match(text, /① Move the first card[\s\S]*选择器: .*nth-of-type\(1\)[\s\S]*② Free point/);
         assert.match(text, /Readable text/);
         const png = PNG.sync.read(image);
         assert.ok(png.width > 0 && png.height < 1600);
@@ -333,7 +523,7 @@ try {
     }
     if (stopDemo) await check('single-page demo recording', stopDemo);
     if (!['02', '03', '04'].includes(process.env.ANNOTOAI_STAGE)) {
-      await check('edit text, move, delete, undo, redo, mutually exclusive panels and badge', async () => {
+      await check('edit text, move, delete, undo, redo, panel exclusivity and theme-aware toolbar count', async () => {
         await page.evaluate(() => scrollTo(0, 0));
         await button('设置').click();
         await button('本页标注列表').click();
@@ -363,13 +553,35 @@ try {
         await button('重做').click();
         await host.getByText('本页还没有标注。').waitFor();
         await button('撤销').click();
-        const text = await worker.evaluate(async url => {
+        const tabId = await worker.evaluate(async url => {
           const [tab] = await chrome.tabs.query({ url });
-          return await chrome.action.getBadgeText({ tabId: tab.id });
+          return tab.id;
         }, page.url());
-        assert.equal(text, '1');
-        await pressEscape();
-        await host.getByRole('region', { name: '本页标注列表' }).waitFor({ state: 'detached' });
+        const toolbar = () => worker.evaluate(async tabId => {
+          const key = 'toolbar-count:' + tabId;
+          const state = await chrome.storage.session.get([key, 'toolbar-dark']);
+          return { count: state[key], dark: state['toolbar-dark'], badge: await chrome.action.getBadgeText({ tabId }) };
+        }, tabId);
+        await poll(async () => (await toolbar()).count === 1);
+        try {
+          const verifyTheme = async (dark, count) => {
+            await page.emulateMedia({ colorScheme: dark ? 'dark' : 'light' });
+            const state = await poll(async () => {
+              const current = await toolbar();
+              return current.dark === dark && current.count === count && current;
+            });
+            assert.equal(state.badge, '');
+          };
+          await verifyTheme(false, 1);
+          await verifyTheme(true, 1);
+          await button('退出标注').click();
+          await host.waitFor({ state: 'detached' });
+          await verifyTheme(false, null);
+          await inject();
+          await button('复制本页').waitFor();
+        } finally {
+          await page.emulateMedia({ colorScheme: null });
+        }
       });
     }
     if (!['02', '03', '04', '05'].includes(process.env.ANNOTOAI_STAGE)) {
@@ -527,7 +739,7 @@ try {
         assert.deepEqual(stale.items[0].a.rect, normal.items[0].a.rect);
         await button('本页标注列表').click();
         await button('删除 Reduce the card gap').click();
-        assert.match(await host.getByText('Keep this card', { exact: false }).first().innerText(), /^①/);
+        assert.equal(await host.locator('.list-number').first().innerText(), '1');
         await button('退出标注').click();
         return { sameTargetMoves: 100, sameTargetRectReads: reads, gapCssPx: normal.items[0].relation.gap.x };
       });
@@ -766,7 +978,7 @@ try {
         await button('退出标注').click();
         const items = await paste();
         const text = items.find(item => item.type === 'text/plain').text;
-        assert.match(text, /Only the frame[\s\S]*Element: .*iframe[\s\S]*Selector: `iframe`/);
+        assert.match(text, /Only the frame[\s\S]*元素: .*iframe[\s\S]*选择器: `iframe`/);
       });
       await check('rapid edits persist only their latest URL revision and selection does not add undo entries', async () => {
         await page.goto(origin + '/edit-race');
@@ -826,11 +1038,11 @@ try {
           await button('设置').click();
           const bounds = await host.getByRole('toolbar').boundingBox();
           const settingsBounds = await host.getByRole('region', { name: '设置' }).boundingBox();
-          const css = await button('复制本页').locator('span').evaluate(node => getComputedStyle(node).display);
+          const actionNames = await Promise.all(['复制本页', '复制全部', '另存'].map(name => button(name).innerText()));
           assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width);
           assert.ok(settingsBounds.x >= 0 && settingsBounds.x + settingsBounds.width <= width);
-          assert.equal(css === 'none', width <= 900);
-          observations.push({ width, toolbar: Math.round(bounds.width), actionText: css !== 'none' });
+          assert.deepEqual(actionNames, ['', '', '']);
+          observations.push({ width, toolbar: Math.round(bounds.width) });
           if (width === 700) await page.screenshot({ path: resolve(out, 'toolbar-700.png') });
           await pressEscape();
         }
@@ -912,6 +1124,139 @@ try {
       });
       assert.deepEqual(errors, []);
     });
+    await check('element previews, circled numbering, expandable count and movable toolbar', async () => {
+      await button('退出标注').click();
+      await host.waitFor({ state: 'detached' });
+      await page.goto(origin + '/tool-feedback');
+      await inject();
+      const card = await page.locator('.card').first().boundingBox();
+      const alpha = (x, y) => canvas.evaluate((c, point) => {
+        const r = c.getBoundingClientRect();
+        return c.getContext('2d').getImageData(
+          Math.floor((point.x - r.x) * c.width / r.width), Math.floor((point.y - r.y) * c.height / r.height), 1, 1,
+        ).data[3];
+      }, { x, y });
+      for (const tool of ['选择', '编号', '文字']) {
+        await button(tool).click();
+        await move('.card');
+        await poll(async () => (await alpha(card.x + 10, card.y + 10)) > 0);
+      }
+      await page.keyboard.down('Alt');
+      await poll(async () => (await alpha(card.x + 10, card.y + 10)) === 0);
+      await page.keyboard.up('Alt');
+      await move('.card', true);
+      await note('Anchored text');
+      await poll(async () => (await alpha(card.x, card.y + 10)) > 200);
+      assert.equal(await alpha(card.x + 10, card.y + 10), 0);
+      assert.equal(await button('编号').innerText(), '1');
+
+      const toolbar = host.getByRole('toolbar');
+      const count = button('本页标注列表');
+      const list = host.getByRole('region', { name: '本页标注列表' });
+      const position = host.getByRole('combobox', { name: '工具栏位置' });
+      assert.equal(await count.innerText(), '1');
+      assert.equal(await count.locator('svg.lucide-list').count(), 1);
+      const countBounds = await count.boundingBox();
+      const copyBounds = await button('复制本页').boundingBox();
+      assert.ok(countBounds.x < copyBounds.x && countBounds.width > countBounds.height);
+      assert.equal(countBounds.y + countBounds.height / 2, copyBounds.y + copyBounds.height / 2);
+      await count.click();
+      assert.equal(await count.getAttribute('aria-expanded'), 'true');
+      assert.ok((await list.boundingBox()).y < (await toolbar.boundingBox()).y);
+      await page.screenshot({ path: resolve(out, 'toolbar-bottom-list.png') });
+
+      await button('设置').click();
+      assert.equal(await position.inputValue(), 'bottom');
+      await position.selectOption('top');
+      await poll(async () => (await toolbar.boundingBox()).y === 16);
+      assert.ok((await position.boundingBox()).y > (await toolbar.boundingBox()).y);
+      await button('设置').click();
+      await count.click();
+      assert.ok((await list.boundingBox()).y > (await toolbar.boundingBox()).y);
+      await count.click();
+
+      const grip = button('移动工具栏');
+      const start = await toolbar.boundingBox();
+      const handle = await grip.boundingBox();
+      await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(handle.x + handle.width / 2 - 120, handle.y + handle.height / 2 + 210, { steps: 10 });
+      await page.mouse.up();
+      const floating = await toolbar.boundingBox();
+      assert.ok(Math.abs(floating.x - (start.x - 120)) <= 1);
+      assert.ok(Math.abs(floating.y - (start.y + 210)) <= 1);
+      await button('退出标注').click();
+      await host.waitFor({ state: 'detached' });
+      await page.reload();
+      await inject();
+      await poll(async () => Math.abs((await toolbar.boundingBox()).y - floating.y) <= 1);
+      assert.ok(Math.abs((await toolbar.boundingBox()).x - floating.x) <= 1);
+      await grip.focus();
+      await page.keyboard.press('ArrowRight');
+      await poll(async () => Math.abs((await toolbar.boundingBox()).x - (floating.x + 24)) <= 1);
+      await button('设置').click();
+      assert.equal(await position.inputValue(), 'floating');
+      await page.screenshot({ path: resolve(out, 'toolbar-floating-settings.png') });
+      await position.selectOption('bottom');
+      await button('退出标注').click();
+      await host.waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+    });
+    await check('measurement highlights A immediately and editors preserve committed ink and scroll', async () => {
+      await page.goto(origin + '/editor-preview');
+      await inject();
+      await page.evaluate(() => scrollTo(0, 64));
+      await page.waitForFunction(() => scrollY === 64);
+      const [first, second] = await Promise.all([0, 1].map(i => page.locator('.card').nth(i).boundingBox()));
+      const inkAt = (x, y) => canvas.evaluate((c, point) => {
+        const r = c.getBoundingClientRect();
+        return [...c.getContext('2d').getImageData(
+          Math.floor((point.x - r.x) * c.width / r.width), Math.floor((point.y - r.y) * c.height / r.height), 1, 1,
+        ).data];
+      }, { x, y });
+      const priorInk = () => inkAt(430, 380);
+      const fillA = () => inkAt(first.x + 60, first.y + 30);
+      const fillB = () => inkAt(second.x + 25, second.y + 34);
+      const editor = host.getByRole('textbox');
+      await draw('矩形', [410, 380], [510, 460]);
+      await poll(async () => (await priorInk())[3] === 255);
+      const committed = await priorInk();
+
+      await button('关系').click();
+      await move('.card');
+      await poll(async () => (await fillA())[3] > 0);
+      await move('.card', true);
+      await page.mouse.move(550, 400);
+      await poll(async () => (await fillA())[3] >= 40);
+      await page.screenshot({ path: resolve(out, 'measure-first-anchor.png') });
+      const scroll = await page.evaluate(() => [scrollX, scrollY]);
+      await page.mouse.click(second.x + 55, second.y + 38);
+      await editor.waitFor();
+      await poll(async () => (await fillA())[3] >= 40 && (await fillB())[3] >= 40);
+      assert.deepEqual(await priorInk(), committed);
+      assert.deepEqual(await page.evaluate(() => [scrollX, scrollY]), scroll);
+      await editor.fill('First card spacing');
+      await page.screenshot({ path: resolve(out, 'measure-edit-preview.png') });
+      await button('确认').click();
+
+      for (const tool of ['编号', '文字']) {
+        await button(tool).click();
+        await page.mouse.click(590, 420);
+        await editor.fill(`${tool} preview`);
+        await poll(async () => (await inkAt(598, 407))[3] > 0);
+        assert.deepEqual(await priorInk(), committed);
+        assert.deepEqual(await page.evaluate(() => [scrollX, scrollY]), scroll);
+        await button('取消').click();
+        await poll(async () => (await inkAt(598, 407))[3] === 0);
+      }
+      await button('本页标注列表').click();
+      assert.equal(await host.locator('.list-number').first().innerText(), '1');
+      assert.equal(await host.locator('.list-number').first().evaluate(node => getComputedStyle(node).fontSize), '17px');
+      await button('退出标注').click();
+      await host.waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+    });
+  }
   }
   if (process.env.ANNOTOAI_LIVE_WEB_STORE === '1') {
     await check('live Chrome Web Store stays without an overlay', async () => {

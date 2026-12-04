@@ -1,3 +1,4 @@
+import { t } from '../shared/i18n';
 export function waitForPaint(signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     let frame = 0;
@@ -12,7 +13,7 @@ export function waitForPaint(signal: AbortSignal) {
 
     function cancel() {
       cleanup();
-      reject(new Error('截图已取消：请保持原页面激活后重试'));
+      reject(new Error(t('inactiveCapture')));
     }
 
     function visibility() {

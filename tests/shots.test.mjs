@@ -42,6 +42,6 @@ test('five pages produce five unchanged images and one schema-valid Markdown/JSO
     assert.equal(files[index].name, name);
     assert.equal(data.pages[index].image, name);
     assert.equal(data.pages[index].page.url, drafts[index].url);
-    assert.ok(text.includes(`## ${index + 1}. Page ${index + 1}\n**URL:** ${drafts[index].url}\n**Captured:** ${date}\n**截图:** ${name}`));
+    assert.ok(text.includes(`## ${index + 1}. Page ${index + 1}\n**URL:** ${drafts[index].url}\n**Captured:** ${date}\n**Screenshot:** ${name}`));
   }
 });

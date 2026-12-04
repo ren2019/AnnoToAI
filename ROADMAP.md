@@ -85,7 +85,7 @@
 
 | 编号 | 项目 | 为什么搁置 | 什么情况下才会捡起来 |
 |---|---|---|---|
-| 1.6 | offscreen 文档 | MV3 service worker 无 DOM 才需要它；剪贴板在 content script 写 | 需要在无手势的后台生成图片/写剪贴板 |
+| 1.6 | offscreen 图片和剪贴板 | offscreen 文档目前用于图标主题，剪贴板由 content script 写 | 需要在无手势的后台生成图片或写剪贴板 |
 | 1.7 | 浏览器能力检测 / UA 分支 | 只支持 Chromium，分支是纯负担 | 真的要做 Safari / Firefox 版本 |
 | 1.9 | popup 状态面板 | 与“点图标即切换”互斥，badge 已替代 | 状态复杂到 badge 装不下 |
 | 2.10 | iframe 内部 / Shadow DOM 穿透 | 跨域不可达；第一版只框 iframe 本身 | 大量验收对象是 iframe 嵌的应用 |

@@ -1,3 +1,4 @@
+import { t } from './i18n.ts';
 import { json, pagesJson, pagesMarkdown, shotFilename } from './export.ts';
 import type { ExportBundle } from './clipboard';
 import type { Shot } from './shots';
@@ -65,10 +66,10 @@ async function completed(id: number) {
   do {
     const [item] = await chrome.downloads.search({ id });
     if (item?.state === 'complete' && item.exists && item.filename) return item.filename;
-    if (!item || item.state === 'interrupted') throw new Error(`下载中断${item?.error ? '：' + item.error : ''}`);
+    if (!item || item.state === 'interrupted') throw new Error(item?.error ? t('downloadInterruptedDetail', item.error) : t('downloadInterrupted'));
     await new Promise(resolve => setTimeout(resolve, 100));
   } while (Date.now() < deadline);
-  throw new Error('等待下载超时，请检查浏览器下载设置');
+  throw new Error(t('downloadTimeout'));
 }
 
 export async function downloadFiles(request: SaveRequest) {
@@ -86,7 +87,7 @@ export async function downloadFiles(request: SaveRequest) {
     }
     const first = paths[0];
     const folder = dirname(first);
-    if (!folder || paths.some(path => dirname(path) !== folder)) throw new Error('下载文件未保存在同一目录');
+    if (!folder || paths.some(path => dirname(path) !== folder)) throw new Error(t('downloadFolders'));
     return request.format === 'zip' ? first : folder;
   } catch (error) {
     await Promise.all(ids.map(async id => {

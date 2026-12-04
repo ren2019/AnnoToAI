@@ -1,4 +1,5 @@
 import type { Rect } from './annotations';
+import { t } from './i18n.ts';
 
 function gap(a1: number, a2: number, b1: number, b2: number) {
   if (a2 <= b1) return b1 - a2;
@@ -9,8 +10,8 @@ function gap(a1: number, a2: number, b1: number, b2: number) {
 const round = (value: number) => Math.round(value * 10) / 10;
 const dimensionDelta = (value: number) => Math.abs(value) >= 2 ? round(value) : 0;
 const labels = {
-  left: '左对齐', right: '右对齐', top: '顶对齐', bottom: '底对齐', centerX: '水平居中', centerY: '垂直居中',
-};
+  left: 'alignLeft', right: 'alignRight', top: 'alignTop', bottom: 'alignBottom', centerX: 'alignCenterX', centerY: 'alignCenterY',
+} as const;
 
 export type Alignment = keyof typeof labels;
 export type Relation = {
@@ -61,11 +62,11 @@ export function measure(a: Rect, b: Rect, computedAt: string, bbox = false): Rel
 export function relationText(relation: Relation) {
   const { x, y } = relation.gap;
   const px = (number: number | null) => `${Math.round(number ?? 0)}px`;
-  if (relation.overlap) return `重叠 ${Math.round(relation.overlap.w)}×${px(relation.overlap.h)}`;
-  if (relation.axis === 'diagonal') return `水平 ${px(x)} · 垂直 ${px(y)}`;
-  return relation.axis === 'horizontal' ? `水平间距 ${px(x)}` : `垂直间距 ${px(y)}`;
+  if (relation.overlap) return t('overlap', Math.round(relation.overlap.w), px(relation.overlap.h));
+  if (relation.axis === 'diagonal') return t('diagonal', px(x), px(y));
+  return relation.axis === 'horizontal' ? t('horizontalGap', px(x)) : t('verticalGap', px(y));
 }
 
 export function alignmentText(relation: Relation) {
-  return relation.align.map(name => labels[name]);
+  return relation.align.map(name => t(labels[name]));
 }

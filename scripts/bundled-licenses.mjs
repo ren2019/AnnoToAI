@@ -28,11 +28,16 @@ export function bundledLicenses() {
           .map(entry => entry.name)
           .sort();
         if (name === '@magpie-ui/react') files.push('LICENSES/Magpie-MIT.txt');
-        if (!files.length) throw new Error(`Missing distribution license text for ${key}`);
-
         const texts = await Promise.all(files.map(file => readFile(join(root, file), 'utf8')));
+        if (!texts.length && key === 'react-remove-scroll-bar@2.3.8') {
+          // The npm tarball omits the MIT license published in the upstream repository.
+          texts.push(await readFile(new URL('../vendor/licenses/react-remove-scroll-bar-2.3.8.txt', import.meta.url), 'utf8'));
+        }
+        if (!texts.length) throw new Error(`Missing distribution license text for ${key}`);
         notices.set(key, `## ${key}${license ? ` (${license})` : ''}\n\n${texts.map(text => text.trim()).join('\n\n')}`);
       }
+      const octicons = await readFile(new URL('../vendor/licenses/primer-octicons.txt', import.meta.url), 'utf8');
+      notices.set('Primer Octicons', `## Primer Octicons (MIT)\n\nGitHub and issue icons from [Primer Octicons](https://github.com/primer/octicons/tree/3373ca66d742139a82ba6cac8e25bde287b79c15).\n\n${octicons.trim()}`);
       this.emitFile({
         type: 'asset',
         fileName: 'THIRD-PARTY-LICENSES.md',
