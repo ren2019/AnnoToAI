@@ -1514,7 +1514,8 @@ try {
       await poll(async () => (await rightRow.getAttribute('aria-current')) === 'true');
       const actualHit = await host.evaluate((node, x) => Boolean(node.shadowRoot.elementFromPoint(x, 400)?.closest('.annotation-sidebar')), right + 15);
       assert.equal(actualHit, true);
-      await page.mouse.click(right + 15, 400, { clickCount: 2 });
+      await page.mouse.down({ clickCount: 2 });
+      await page.mouse.up({ clickCount: 2 });
       assert.equal(await textComment.inputValue(), 'Right edge comment');
       await button('取消').click();
       await hideSidebar();
