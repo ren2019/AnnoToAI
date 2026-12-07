@@ -45,6 +45,27 @@ test('copy text keeps page order, URLs, and page-local numbering', () => {
   assert.doesNotMatch(text, /shot\.png|Screenshot|Captured/);
 });
 
+test('multiline comments keep line breaks in copied Markdown, export and JSON', () => {
+  const note = 'First line\n\nLast line';
+  const items = [{ ...notes[0], note }];
+  const data = pageExport(page, env, items);
+  const draft = { ...page, env, updatedAt: page.capturedAt, revision: '1', items };
+  for (const text of [markdown(data), draftsMarkdown([draft])]) {
+    assert.match(text, /① First line *\n +\n +Last line/);
+  }
+  assert.equal(JSON.parse(json(data)).items[0].note, note);
+});
+
+test('pasted comment fences cannot open a Markdown block across later annotations', () => {
+  const note = 'Pasted example\n~~~js\nconst x = 1\n```js\n# Heading\n2. List';
+  const items = [{ ...notes[0], note }, notes[2]];
+  const data = pageExport(page, env, items);
+  const text = markdown(data);
+  assert.ok(text.includes('   \\~~~js  \n   const x = 1  \n   \\```js  \n   \\# Heading  \n   2\\. List'));
+  assert.match(text, /② Free point/);
+  assert.equal(JSON.parse(json(data)).items[0].note, note);
+});
+
 test('export selection requires ordered, distinct URL and revision references', () => {
   const selected = { url: page.url, revision: '1' };
   assert.ok(isDraftSelection([selected]));

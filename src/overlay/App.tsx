@@ -8,9 +8,10 @@ import logoLight from '../../assets/icons/light/idle.svg?inline';
 import logoDark from '../../assets/icons/dark/idle.svg?inline';
 import githubIcon from '../../assets/about/github.svg?inline';
 import issueIcon from '../../assets/about/issue.svg?inline';
-import type { Annotation, Comment, Point } from '../shared/annotations';
+import type { Annotation, Comment, Point, Rect } from '../shared/annotations';
 import { actionOptions, actionTarget, type AfterCopy } from '../shared/after-copy';
 import { Sidebar, type SidebarProps } from './Sidebar';
+import { CommentEditor } from './CommentEditor';
 import type { Settings, ToolbarPosition } from '../shared/settings';
 
 function NumberIcon() {
@@ -32,6 +33,8 @@ type Props = {
   tool: Tool;
   choose: (tool: Tool) => void;
   editing: Comment | null;
+  commentAnchor: () => Rect | undefined;
+  loadCommentHistory: () => Promise<string[]>;
   previewNote: (value: string) => void;
   finishNote: (value: string | null) => void;
   exit: () => void;
@@ -49,8 +52,6 @@ type Props = {
   undo: () => void;
   redo: () => void;
 };
-
-const focusEditor = (input: HTMLInputElement | null) => { input?.focus({ preventScroll: true }); };
 
 type FloatingPosition = Extract<ToolbarPosition, { kind: 'floating' }>;
 const dockInset = 16;
@@ -181,19 +182,6 @@ export function App(props: Props) {
     </TooltipProvider>
     <div className="dock-panels">
       {status && <div className="status" role="status">{status}</div>}
-      {editing && <form key={editing.id} className="editor" onSubmit={event => {
-        event.preventDefault();
-        const value = new FormData(event.currentTarget).get('note');
-        finishNote(typeof value === 'string' ? value : '');
-      }}>
-        <label htmlFor="annotoai-note">{editing.type === 'text' ? t('editorText') : t('editorNote')}</label>
-        <Input id="annotoai-note" name="note" defaultValue={editing.note} ref={focusEditor} required={editing.type === 'text'} maxLength={500}
-          onChange={event => props.previewNote(event.currentTarget.value)} />
-        <div className="editor-actions">
-          <Button type="button" variant="outline" onClick={() => finishNote(null)}>{t('cancel')}</Button>
-          <Button type="submit">{t('confirm')}</Button>
-        </div>
-      </form>}
       {toolsOpen && panel === 'settings' && <section className="panel" aria-label={t('settings')}>
         <label htmlFor="toolbar-position">{t('position')}</label>
         <NativeSelect id="toolbar-position" value={settings.toolbarPosition.kind} onChange={event => {
@@ -227,5 +215,7 @@ export function App(props: Props) {
       </section>}
     </div>
   </div>
+  {editing && <CommentEditor key={editing.id} comment={editing} anchor={props.commentAnchor} container={props.tooltipContainer}
+    loadHistory={props.loadCommentHistory} preview={props.previewNote} finish={finishNote} />}
   </>;
 }

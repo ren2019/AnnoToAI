@@ -80,7 +80,7 @@
 .annotation-count-value { font-variant-numeric: tabular-nums; }
 .toolbar .annotation-count[aria-expanded="true"] { color: var(--primary); background: var(--accent); }
 .toolbar .settings-toggle[aria-expanded="true"] { color: var(--action-accent); border-color: currentColor; }
-.panel, .editor, .status {
+.panel, .status {
   min-width: min(300px, 100%);
   max-width: 100%;
   max-height: min(54vh, 460px);
@@ -88,7 +88,7 @@
   border-radius: 10px;
   padding: 12px;
 }
-.dock[data-position="floating"] :is(.panel, .editor, .status) { max-height: min(460px, calc(50dvh - 56px)); }
+.dock[data-position="floating"] :is(.panel, .status) { max-height: min(460px, calc(50dvh - 56px)); }
 .toolbar .about-panel {
   position: absolute;
   z-index: 1;
@@ -115,7 +115,31 @@
 .ui[data-theme="dark"] .about-links img { filter: invert(1); }
 .about-links a:is(:hover, :focus-visible) { background: var(--accent); }
 .about-links a:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.editor { display: grid; gap: 8px; }
+.editor {
+  position: fixed;
+  z-index: 2;
+  display: grid;
+  gap: 6px;
+  width: 320px;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 10px;
+  padding: 10px;
+}
+.editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.editor label { font-weight: 600; }
+.editor textarea { width: 100%; resize: none; }
+.editor-history { display: grid; gap: 2px; max-height: 120px; overflow: auto; overscroll-behavior: contain; }
+.editor-history > button {
+  min-width: 0;
+  height: auto;
+  justify-content: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.editor-history p { margin: 4px; color: var(--muted-foreground); }
 .editor-actions { display: flex; justify-content: end; gap: 6px; }
 .status { min-width: 0; padding: 7px 10px; overflow-wrap: anywhere; }
 @media (max-width: 900px) {
@@ -199,6 +223,8 @@
   text-align: start;
   overflow-wrap: anywhere;
 }
+.annotation-row .annotation-locate[aria-current="true"] { background: var(--accent); color: var(--primary); }
+.annotation-row .annotation-locate > span:last-child, .annotation-static > span:last-child { white-space: pre-wrap; }
 .sidebar-footer { border-top: 1px solid var(--border); display: grid; gap: 6px; }
 .sidebar-status { max-height: 20vh; overflow: auto; overflow-wrap: anywhere; font-size: 13px; }
 .sidebar-status button { margin-inline-start: 6px; }

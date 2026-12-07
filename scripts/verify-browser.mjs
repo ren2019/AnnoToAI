@@ -40,6 +40,7 @@ const server = createServer({ cert, key }, (request, response) => {
   const titles = {
     '/a': 'Page A', '/b': 'Page B', '/c': 'Page C', '/iframe': 'Frame host',
     '/responsive': 'Responsive host', '/switch': 'Switch host',
+    '/comment-editor': 'Comment editor host', '/comment-sidebar': 'Comment sidebar host',
   };
   const page = titles[request.url] ?? 'AnnoToAI Fixture';
   const paper = request.url === '/a' ? '#f5f8fc' : request.url === '/b' ? '#f6faf0' : 'white';
@@ -181,7 +182,7 @@ try {
       await callout.click();
       const card = await page.locator('.card').first().boundingBox();
       await page.mouse.click(card.x + card.width / 2, card.y + card.height / 2);
-      await host.getByRole('textbox', { name: english ? 'Note (optional)' : '備註（可選）' }).fill('Example note');
+      await host.getByRole('textbox', { name: english ? 'Comment (optional)' : '評論（可選）' }).fill('Example note');
       await button(english ? 'Confirm' : '確認').click();
       await button(english ? 'Annotations' : '本頁標註列表').click();
       await button(english ? 'Export with screenshots' : '匯出圖文').click();
@@ -320,7 +321,7 @@ try {
       assert.equal(await worker.evaluate(tabId => chrome.action.getTitle({ tabId }), tabId), 'AnnoToAI · 退出标注');
       const buttons = [
         ['移动工具栏', '拖动手柄'], ['点击', '正常操作网页'], ['矩形', '拖动框出'],
-        ['箭头', '从起点拖到'], ['编号', '添加编号'], ['文字', '添加说明'], ['关系', '测量关系'],
+        ['箭头', '从起点拖到'], ['编号', '添加编号'], ['文字', '添加不带编号的评论'], ['关系', '测量关系'],
         ['撤销', '撤销上一步'], ['重做', '恢复撤销'], ['本页标注列表', '打开标注侧栏'],
         ['设置', '调整工具栏位置'], ['收起工具栏', '收起工具栏'], ['关于 AnnoToAI', '关于 AnnoToAI'], ['退出标注', '草稿保留'],
       ];
@@ -595,7 +596,7 @@ try {
         assert.equal(await host.getByRole('textbox').inputValue(), 'Edited note');
         await button('取消').click();
         await page.keyboard.press('Delete');
-        await button('本页标注列表').click();
+        await showSidebar();
         await sidebar.getByText('本页还没有标注。', { exact: true }).waitFor();
         await button('撤销').click();
         await host.getByText('Edited note', { exact: false }).first().waitFor();
@@ -1314,7 +1315,7 @@ try {
       const countBounds = await count.boundingBox();
       assert.ok(countBounds.width > countBounds.height);
       const viewport = await page.evaluate(() => innerWidth);
-      await count.click();
+      await showSidebar();
       assert.equal(await count.getAttribute('aria-expanded'), 'true');
       assert.equal(await list.locator('.annotation-row').filter({ hasText: 'Edited numbered note' }).locator('.list-number').innerText(), '1');
       assert.equal(await list.locator('.annotation-row').filter({ hasText: 'Anchored text' }).locator('.list-number').count(), 0);
@@ -1370,6 +1371,159 @@ try {
       await button('退出标注').click();
       await host.waitFor({ state: 'detached' });
       assert.deepEqual(errors, []);
+    });
+    await check('comment editor follows ink, flips at edges and reuses only confirmed multiline comments', async () => {
+      await page.goto(origin + '/comment-editor');
+      await inject();
+      const editor = host.locator('.editor');
+      const field = editor.getByRole('textbox', { name: '评论（可选）' });
+      const history = editor.getByRole('button', { name: '历史', exact: true });
+      const entries = editor.getByRole('group', { name: '历史', exact: true });
+      const openFree = async (x, y) => {
+        await page.keyboard.down('Alt');
+        await page.mouse.click(x, y);
+        await page.keyboard.up('Alt');
+        await field.waitFor();
+      };
+      const viewport = () => page.evaluate(() => {
+        const { clientWidth, clientHeight, scrollWidth, scrollHeight } = document.documentElement;
+        return { clientWidth, clientHeight, scrollWidth, scrollHeight };
+      });
+      const baseline = await viewport();
+
+      await button('编号').click();
+      await openFree(230, 310);
+      await note('Legacy saved comment');
+      await poll(() => worker.evaluate(async url => {
+        const key = 'draft:' + url;
+        const state = await chrome.storage.local.get([key, 'commentHistory']);
+        return state[key]?.items[0].note === 'Legacy saved comment' && state.commentHistory?.includes('Legacy saved comment');
+      }, page.url()));
+      await worker.evaluate(() => chrome.storage.local.remove('commentHistory'));
+      await openFree(430, 310);
+      const initial = await editor.boundingBox();
+      assert.ok(initial.y >= 327 && initial.y <= 345);
+      assert.equal(await editor.evaluate(node => node.getRootNode().activeElement.tagName), 'TEXTAREA');
+      assert.equal(await entries.isVisible(), false);
+      await page.evaluate(() => scrollTo(0, 64));
+      await poll(async () => Math.abs((await editor.boundingBox()).y - initial.y + 64) <= 2);
+      assert.deepEqual(await viewport(), baseline);
+      await history.click();
+      await entries.getByRole('button', { name: 'Legacy saved comment' }).click();
+      assert.equal(await field.inputValue(), 'Legacy saved comment');
+      await field.fill('First line');
+      await field.press('End');
+      await field.press('Enter');
+      await field.press('Enter');
+      await field.pressSequentially('Last line');
+      const multiline = 'First line\n\nLast line';
+      assert.equal(await field.inputValue(), multiline);
+      assert.equal(await editor.isVisible(), true);
+      await button('确认').click();
+      await editor.waitFor({ state: 'detached' });
+      await page.reload();
+      await inject();
+      await showSidebar();
+      const group = pageGroup('Comment editor host');
+      await group.getByRole('button', { name: 'First line Last line', exact: true }).waitFor();
+      const device = await context.newCDPSession(page);
+      await device.send('Emulation.setDeviceMetricsOverride', { width: 700, height: 660, deviceScaleFactor: 2, mobile: false });
+      try {
+        await group.getByRole('button', { name: '编辑 First line Last line', exact: true }).click();
+        assert.equal(await field.inputValue(), multiline);
+        const editBox = await editor.boundingBox();
+        assert.ok(editBox.x + editBox.width < (await sidebar.boundingBox()).x);
+        assert.equal(await entries.isVisible(), false);
+        await history.click();
+        await entries.getByRole('button', { name: 'First line Last line', exact: true }).click();
+        await button('确认').click();
+      } finally {
+        await device.send('Emulation.clearDeviceMetricsOverride');
+        await device.detach();
+      }
+      await hideSidebar();
+
+      const { clientWidth, clientHeight } = await viewport();
+      await openFree(clientWidth - 35, clientHeight - 44);
+      const edge = await editor.boundingBox();
+      assert.ok(edge.x + edge.width <= clientWidth - 11);
+      assert.ok(edge.y >= 11 && edge.y + edge.height <= clientHeight - 11);
+      assert.ok(edge.y + edge.height < clientHeight - 44 || edge.x + edge.width < clientWidth - 35);
+      const toolbar = await host.getByRole('toolbar').boundingBox();
+      assert.ok(edge.x >= toolbar.x + toolbar.width || edge.x + edge.width <= toolbar.x
+        || edge.y >= toolbar.y + toolbar.height || edge.y + edge.height <= toolbar.y);
+      await field.fill('Discarded comment');
+      await button('取消').click();
+      await openFree(430, 380);
+      await history.click();
+      await entries.getByRole('button', { name: 'First line Last line', exact: true }).waitFor();
+      assert.equal(await entries.getByRole('button', { name: 'First line Last line', exact: true }).count(), 1);
+      assert.equal(await entries.getByRole('button', { name: 'Discarded comment', exact: true }).count(), 0);
+      await entries.getByRole('button', { name: 'First line Last line', exact: true }).click();
+      assert.equal(await field.inputValue(), multiline);
+      await button('取消').click();
+      await button('退出标注').click();
+      await host.waitFor({ state: 'detached' });
+    });
+    await check('completed annotation click opens, expands and highlights the current sidebar row', async () => {
+      await page.goto(origin + '/comment-sidebar');
+      await inject();
+      await button('文字').click();
+      await page.mouse.click(150, 400);
+      await note('Pick this comment');
+      await page.mouse.click(450, 300);
+      await note('Another comment');
+      const group = pageGroup('Comment sidebar host');
+      await showSidebar();
+      await choosePage('Comment sidebar host').uncheck();
+      const toggle = group.getByRole('button', { name: 'Comment sidebar host', exact: true });
+      await toggle.click();
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+      await hideSidebar();
+      await page.mouse.click(170, 400);
+      await group.getByRole('button', { name: 'Pick this comment', exact: true }).waitFor();
+      await poll(async () => (await group.getByRole('button', { name: 'Pick this comment', exact: true }).getAttribute('aria-current')) === 'true');
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+      assert.equal(await choosePage('Comment sidebar host').isChecked(), false);
+      assert.equal(await host.getByRole('textbox').count(), 0);
+
+      await page.mouse.move(470, 300);
+      await page.mouse.down();
+      await page.mouse.move(510, 330);
+      await page.mouse.move(470, 300);
+      await page.mouse.up();
+      assert.equal(await group.getByRole('button', { name: 'Another comment', exact: true }).getAttribute('aria-current'), 'true');
+      assert.equal(await group.getByRole('button', { name: 'Pick this comment', exact: true }).getAttribute('aria-current'), null);
+      await hideSidebar();
+      await page.mouse.move(170, 400);
+      await page.mouse.down();
+      await page.mouse.move(250, 455, { steps: 6 });
+      await page.mouse.up();
+      assert.equal(await sidebar.isVisible(), false);
+      const textComment = host.getByRole('textbox', { name: '评论', exact: true });
+      await page.mouse.dblclick(250, 455, { delay: 40 });
+      assert.equal(await textComment.inputValue(), 'Pick this comment');
+      await button('取消').click();
+      await hideSidebar();
+
+      const right = await page.evaluate(() => document.documentElement.clientWidth - 115);
+      await page.mouse.click(right, 400);
+      await note('Right edge comment');
+      await page.mouse.click(right + 15, 400);
+      const rightRow = group.getByRole('button', { name: 'Right edge comment', exact: true });
+      await poll(async () => (await rightRow.getAttribute('aria-current')) === 'true');
+      const actualHit = await host.evaluate((node, x) => Boolean(node.shadowRoot.elementFromPoint(x, 400)?.closest('.annotation-sidebar')), right + 15);
+      assert.equal(actualHit, true);
+      await page.mouse.down({ clickCount: 2 });
+      await page.mouse.up({ clickCount: 2 });
+      assert.equal(await textComment.inputValue(), 'Right edge comment');
+      await button('取消').click();
+      await hideSidebar();
+      await page.mouse.click(right + 15, 400);
+      await poll(async () => (await rightRow.getAttribute('aria-current')) === 'true');
+      assert.equal(await choosePage('Comment sidebar host').isChecked(), false);
+      await button('退出标注').click();
+      await host.waitFor({ state: 'detached' });
     });
     await check('measurement highlights A immediately and editors preserve committed ink and scroll', async () => {
       await page.goto(origin + '/editor-preview');

@@ -1,6 +1,6 @@
 import { Button, Checkbox } from '@magpie-ui/react';
 import { ChevronRight, Ellipsis, ExternalLink, Pencil, X } from 'lucide-react';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { isComment, numbered, type Annotation, type Comment } from '../shared/annotations';
 import type { Draft } from '../shared/drafts';
 import { t } from '../shared/i18n';
@@ -16,6 +16,8 @@ export type SidebarProps = {
   title: string;
   selected: ReadonlySet<string>;
   setSelected: (url: string, checked: boolean) => void;
+  activeId?: string;
+  reveal?: { id: string };
   locate: (item: Annotation) => void;
   edit: (item: Comment) => void;
   remove: (id: string) => void;
@@ -30,6 +32,23 @@ export type SidebarProps = {
 export function Sidebar(props: SidebarProps & { busy: boolean }) {
   const { drafts, route, title, selected, busy } = props;
   const [expanded, setExpanded] = useState(new Map<string, boolean>());
+  const [handledReveal, setHandledReveal] = useState<typeof props.reveal>();
+  const scrolling = useRef<HTMLDivElement>(null);
+  const activeRow = useRef<HTMLDivElement>(null);
+  const revealing = props.open && !!props.reveal && props.reveal !== handledReveal;
+  useLayoutEffect(() => {
+    if (!revealing) return;
+    const list = scrolling.current;
+    const row = activeRow.current;
+    if (list && row) {
+      const viewport = list.getBoundingClientRect();
+      const bounds = row.getBoundingClientRect();
+      if (bounds.top < viewport.top || bounds.height > viewport.height) list.scrollTop += bounds.top - viewport.top;
+      else if (bounds.bottom > viewport.bottom) list.scrollTop += bounds.bottom - viewport.bottom;
+    }
+    setExpanded(previous => new Map(previous).set(route, true));
+    setHandledReveal(props.reveal);
+  }, [revealing, route, props.reveal]);
   const [menu, setMenu] = useState<string>();
   const [confirmedPage, setConfirmedPage] = useState<Draft>();
   const selectedCount = drafts.filter(page => selected.has(page.url)).length;
@@ -44,12 +63,12 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
       <h2>{t('annotationSidebar')}</h2>
       <Button size="icon" variant="ghost" aria-label={t('closeList')} onClick={props.toggle}><X size={17} /></Button>
     </header>
-    <div className="sidebar-pages">
+    <div ref={scrolling} className="sidebar-pages">
       {pages.map(page => {
         const { url, items } = page;
         const name = page.title || url;
         const current = url === route;
-        const visible = expanded.get(url) ?? current;
+        const visible = (current && revealing) || (expanded.get(url) ?? current);
         const numbers = new Map(numbered(items).map(item => [item.id, item.n]));
         return <section className="sidebar-page" key={url} role="group" aria-label={name} data-current={current}>
           <div className="sidebar-page-header">
@@ -84,9 +103,10 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
               const n = numbers.get(item.id);
               const text = (isComment(item) && item.note) || itemNames[item.type];
               const label = <>{n != null && <span className="list-number">{n}</span>}<span>{text}</span></>;
-              return <div key={item.id} className="annotation-row">
+              const active = current && item.id === props.activeId;
+              return <div key={item.id} ref={active ? activeRow : undefined} className="annotation-row">
                 {current ? <>
-                  <Button size="sm" variant="ghost" className="annotation-locate" aria-label={text} disabled={busy}
+                  <Button size="sm" variant="ghost" className="annotation-locate" aria-label={text} aria-current={active || undefined} disabled={busy}
                     onClick={() => props.locate(item)}>{label}</Button>
                   {isComment(item) && <Button size="icon" variant="ghost" aria-label={t('editAnnotation', text)}
                     title={t('editAnnotation', text)} disabled={busy} onClick={() => props.edit(item)}><Pencil size={14} /></Button>}

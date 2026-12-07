@@ -21,14 +21,22 @@ function oneLine(value: string) {
   return value.replace(/\r?\n/g, ' ');
 }
 
+function escapeCommentBlockStart(line: string) {
+  return line.replace(/^([ \t]*(?:[0-9]{1,9})?)([-`~#>*_+=\[<|.)\\])/, '$1\\$2');
+}
+
 export function itemLines(data: PageExport) {
   return data.items.flatMap(item => {
-    const title = `${item.n === null ? '-' : marker(item.n)} ${oneLine(item.note) || t('noNote')}`;
+    const comment = (item.note || t('noComment')).split(/\r\n?|\n/);
+    const title = comment.map((line, index) => {
+      const prefix = index === 0 ? (item.n === null ? '-' : marker(item.n)) + ' ' : '   ';
+      return prefix + escapeCommentBlockStart(line) + (index < comment.length - 1 ? '  ' : '');
+    });
     if (item.type === 'pair') {
       const descriptions = [relationText(item.relation), ...alignmentText(item.relation)];
       if (item.relation.contains) descriptions.push(t('contains'));
       return [
-        title,
+        ...title,
         `   A: ${item.a.selector} (${oneLine(item.a.text || item.a.path)})`,
         `   B: ${item.b.selector} (${oneLine(item.b.text || item.b.path)})`,
         `   ${t('relationship')}: ${descriptions.join(' · ')}`,
@@ -37,7 +45,7 @@ export function itemLines(data: PageExport) {
       ];
     }
     return [
-      title,
+      ...title,
       ...(item.target ? [
         `   ${t('element')}: ${oneLine(item.target.path)}`,
         `   ${t('selector')}: \`${item.target.selector.replaceAll('`', '\`')}\``,

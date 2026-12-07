@@ -2,10 +2,11 @@ import { t } from '../shared/i18n';
 import magpie from '@magpie-ui/react/styles.css?inline';
 import { createRoot } from 'react-dom/client';
 import { App, type Panel, type Tool } from './App';
-import { boundsOf, makeCanvas, hit } from './canvas';
+import { boundsOf, commentBounds, makeCanvas, hit } from './canvas';
 import layout from './overlay.css?inline';
 import { waitForPaint } from './wait-for-paint';
-import { isComment, moved, newId, type Anchor, type Annotation, type Comment, type Pair, type Point, type Rect } from '../shared/annotations';
+import { isComment, moved, newId, numbered, type Anchor, type Annotation, type Comment, type Pair, type Point, type Rect } from '../shared/annotations';
+import { recentComments } from '../shared/comment-history';
 import { measure } from '../shared/relation';
 import { History } from '../shared/history';
 import { defaults, readSettings, type Settings } from '../shared/settings';
@@ -126,6 +127,8 @@ function open() {
     if (urls) selection ??= new Set(urls);
   }, () => undefined);
   let sidebarOpen = false;
+  let reveal: { id: string } | undefined;
+  let lastCanvasClick: string | undefined;
   let deliveryStatus = '';
   let copyPath: string | undefined;
   let loading = true;
@@ -138,7 +141,7 @@ function open() {
   let first: { element: Element; anchor: Anchor } | null = null;
   let pairPreview: Pair | undefined;
   let drag: Annotation | undefined;
-  let moving: { item: Annotation; from: Point } | undefined;
+  let moving: { item: Annotation; from: Point; dragged: boolean } | undefined;
   let history = new History();
   let hover: Rect | undefined;
   let hovered: Element | null = null;
@@ -153,19 +156,20 @@ function open() {
 
   function refresh() {
     const selectedUrls = selection ?? defaultSelection();
-    root.render(<App tool={tool} choose={choose} editing={editing} previewNote={previewNote} finishNote={finishNote} exit={exit}
+    root.render(<App tool={tool} choose={choose} editing={editing} commentAnchor={commentAnchor} loadCommentHistory={loadCommentHistory} previewNote={previewNote} finishNote={finishNote} exit={exit}
       busy={busy || loading} status={status} settings={settings} updateSettings={updateSettings}
       tooltipContainer={content}
       panel={panel} togglePanel={togglePanel} items={items} canUndo={history.canUndo} canRedo={history.canRedo}
       undo={() => replay('undo')} redo={() => replay('redo')}
       sidebar={{
         open: sidebarOpen, editing: editing !== null, toggle: toggleSidebar, drafts, route, title: document.title || location.hostname, selected: selectedUrls, setSelected,
-        locate: focusItem, edit: editItem, remove, clear: clearPage, openPage, copy, save,
+        activeId: selected, reveal, locate: focusItem, edit: editItem, remove, clear: clearPage, openPage, copy, save,
         status: deliveryStatus, copyPath: copyPath ? copySavedPath : undefined,
       }} />);
   }
 
   function toggleSidebar() {
+    lastCanvasClick = undefined;
     sidebarOpen = !sidebarOpen;
     refresh();
   }
@@ -323,6 +327,7 @@ function open() {
   }
 
   function choose(next: Tool) {
+    lastCanvasClick = undefined;
     panel = null;
     tool = next;
     selected = undefined;
@@ -336,6 +341,19 @@ function open() {
     paint();
   }
 
+  function commentAnchor() {
+    if (!editing) return;
+    const ink = items.some(item => item.id === editing?.id) ? items : [...items, editing];
+    const number = numbered(ink).find(item => item.id === editing?.id)?.n ?? undefined;
+    return commentBounds(surface.ctx, editing, number);
+  }
+
+  async function loadCommentHistory() {
+    const stored = await send<string[]>({ type: 'comment-history' }).catch(() => []);
+    const saved = [...drafts].reverse().flatMap(draft => draft.items.flatMap(item => isComment(item) ? [item.note] : []));
+    return recentComments([...stored, ...saved]);
+  }
+
   function previewNote(value: string) {
     if (!editing) return;
     editing = { ...editing, note: value };
@@ -343,11 +361,12 @@ function open() {
   }
 
   function finishNote(value: string | null) {
-    if (editing && value !== null && (editing.type !== 'text' || value.trim())) {
-      const note = { ...editing, note: value.trim() };
+    if (editing && value !== null && !loading && !busy && !requestCapture && (editing.type !== 'text' || value.trim())) {
+      const note = { ...editing, note: value.trim() ? value : '' };
       const existing = items.find(item => item.id === note.id);
       if (!existing) commit([...items, note]);
-      else if ('note' in existing && existing.note !== note.note) commit(items.map(item => item.id === note.id ? note : item));
+      else if (isComment(existing) && existing.note !== note.note) commit(items.map(item => item.id === note.id ? note : item));
+      if (note.note) void send({ type: 'comment-history', comment: note.note }).catch(() => undefined);
     }
     editing = null;
     refresh();
@@ -355,6 +374,7 @@ function open() {
   }
 
   function exit() {
+    lastCanvasClick = undefined;
     requestCapture?.release();
     activeOverlay = undefined;
     listeners.abort();
@@ -453,6 +473,7 @@ function open() {
     choose(isNoteTool(tool) ? tool : defaultTool);
     selected = item.id;
     scrollTo({ left: Math.max(0, rect.x + rect.w / 2 - innerWidth / 2), top: Math.max(0, rect.y + rect.h / 2 - innerHeight / 2) });
+    refresh();
     paint();
   }
 
@@ -463,7 +484,8 @@ function open() {
     if (tool === 'click' && panel && !event.composedPath().includes(host)) togglePanel(null);
   }, { signal, capture: true });
   canvas.addEventListener('pointerdown', event => {
-    if (tool === 'click' || event.button !== 0 || editing || busy || loading || requestCapture) return;
+    lastCanvasClick = undefined;
+    if (tool === 'click' || !event.isPrimary || event.button !== 0 || editing || busy || loading || requestCapture) return;
     if (!chrome.runtime?.id) {
       status = t('extensionUpdated');
       refresh();
@@ -499,8 +521,9 @@ function open() {
       const item = event.altKey ? undefined : hit(surface.ctx, items, point);
       selected = item?.id;
       if (item) {
-        moving = { item, from: point };
+        moving = { item, from: point, dragged: false };
         canvas.setPointerCapture(event.pointerId);
+        refresh();
       } else {
         const element = event.altKey ? null : elementAt(canvas, clientPoint(event));
         const rect = pickRect(element);
@@ -513,8 +536,11 @@ function open() {
   }, { signal });
   canvas.addEventListener('pointermove', event => {
     if (moving) {
+      if (!event.isPrimary) return;
       const point = documentPoint(event);
-      drag = moved(moving.item, { x: point.x - moving.from.x, y: point.y - moving.from.y });
+      const delta = { x: point.x - moving.from.x, y: point.y - moving.from.y };
+      moving.dragged ||= Math.hypot(delta.x, delta.y) >= 3;
+      if (moving.dragged) drag = moved(moving.item, delta);
     } else if (drag?.type === 'rect' || drag?.type === 'arrow') drag = { ...drag, to: documentPoint(event) };
     else if (!editing && (tool === 'pair' || (isNoteTool(tool) && !event.altKey))) {
       pendingHover = clientPoint(event);
@@ -533,11 +559,17 @@ function open() {
     paint();
   }, { signal });
   canvas.addEventListener('pointerup', event => {
+    if (!event.isPrimary) return;
     const to = documentPoint(event);
     if (moving) {
-      const { item, from } = moving;
+      const { item, from, dragged } = moving;
       if (Math.hypot(to.x - from.x, to.y - from.y) >= 3) {
         commit(items.map(candidate => candidate.id === item.id ? moved(item, { x: to.x - from.x, y: to.y - from.y }) : candidate));
+      } else if (!dragged) {
+        if (!sidebarOpen && isComment(item)) lastCanvasClick = item.id;
+        sidebarOpen = true;
+        reveal = { id: item.id };
+        refresh();
       }
     } else if ((drag?.type === 'rect' || drag?.type === 'arrow') && Math.hypot(to.x - drag.from.x, to.y - drag.from.y) >= 3) {
       commit([...items, { ...drag, to }]);
@@ -546,16 +578,29 @@ function open() {
     paint();
   }, { signal });
   canvas.addEventListener('pointercancel', () => { drag = moving = undefined; paint(); }, { signal });
-  canvas.addEventListener('dblclick', event => {
-    if (!isNoteTool(tool) || event.altKey || editing || busy || loading || requestCapture) return;
+  function editClickedComment(event: MouseEvent, expected?: string) {
+    if (!isNoteTool(tool) || event.altKey || editing || busy || loading || requestCapture) return false;
     const item = hit(surface.ctx, items, { x: event.clientX + scrollX, y: event.clientY + scrollY });
-    if (item && isComment(item)) {
-      editing = item;
-      clearHover();
-      refresh();
-      paint();
+    if (!item || !isComment(item) || (expected !== undefined && item.id !== expected)) return false;
+    editing = item;
+    clearHover();
+    refresh();
+    paint();
+    return true;
+  }
+
+  canvas.addEventListener('dblclick', event => { editClickedComment(event); }, { signal });
+  window.addEventListener('click', event => {
+    const path = event.composedPath();
+    if (path.includes(canvas) || !lastCanvasClick) return;
+    const expected = lastCanvasClick;
+    lastCanvasClick = undefined;
+    const sidebar = content.querySelector('.annotation-sidebar');
+    if (event.detail === 2 && sidebar && path.includes(sidebar) && editClickedComment(event, expected)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
     }
-  }, { signal });
+  }, { signal, capture: true });
   window.addEventListener('keydown', event => {
     if (event.key === 'Alt' && isNoteTool(tool) && (hover || pendingHover)) {
       clearHover();
@@ -563,6 +608,7 @@ function open() {
     }
     if (event.key === 'Escape') {
       event.preventDefault();
+      lastCanvasClick = undefined;
       if (editing) finishNote(null);
       else if (panel) {
         if (panel === 'about' && shadow.activeElement?.closest('#annotoai-about')) {
@@ -579,7 +625,7 @@ function open() {
         clearHover();
         paint();
       }
-      else if (selected) { selected = undefined; paint(); }
+      else if (selected) { selected = undefined; refresh(); paint(); }
       else if (tool !== defaultTool) choose(defaultTool);
       else exit();
     } else if (tool !== 'click' && !editing && !busy && !loading && !(event.composedPath()[0] instanceof HTMLInputElement)) {
@@ -645,7 +691,7 @@ function open() {
 
   window.addEventListener('resize', () => { if (!requestCapture) surface.resize(); clearHover(); paint(); }, { signal });
   window.addEventListener('scroll', () => {
-    const repaint = hover || pairPreview || surface.mode === 'viewport' || isNoteTool(tool);
+    const repaint = hover || pairPreview || editing || surface.mode === 'viewport' || isNoteTool(tool);
     clearHover();
     if (repaint) paint();
   }, { signal, passive: true });

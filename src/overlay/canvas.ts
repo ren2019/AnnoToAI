@@ -1,5 +1,5 @@
 import { t } from '../shared/i18n';
-import { bounds, contains, isNote, noteLabelRect, numbered, shift, type Annotation, type Point, type Rect, type Pair } from '../shared/annotations';
+import { bounds, contains, isNote, noteLabelRect, numbered, shift, type Annotation, type Comment, type Point, type Rect, type Pair } from '../shared/annotations';
 
 import { drawFirst, drawPair, pairBounds, pairLabel, pairTitle } from './pair-ink';
 import { maxPixelBytes } from '../shared/capture';
@@ -112,6 +112,14 @@ function labelBounds(ctx: CanvasRenderingContext2D, at: Point, text: string, num
   return { x: at.x, y: at.y - labelHeight / 2, w: labelWidth(ctx, text, number), h: labelHeight };
 }
 
+export function commentBounds(ctx: CanvasRenderingContext2D, item: Comment, number?: number) {
+  if (item.type === 'pair') {
+    const text = pairTitle(item);
+    return labelBounds(ctx, pairLabel(item, labelWidth(ctx, text, number)), text, number);
+  }
+  return labelBounds(ctx, noteAt(item), item.note, number);
+}
+
 const hitPadding = 7;
 
 function hitsOutline(rect: Rect, point: Point) {
@@ -129,16 +137,13 @@ function hitsArrow(from: Point, to: Point, point: Point) {
 export function hit(ctx: CanvasRenderingContext2D, items: Annotation[], point: Point) {
   const numbers = new Map(numbered(items).map(item => [item.id, item.n]));
   return items.findLast(item => {
+    const number = numbers.get(item.id) ?? undefined;
     if (item.type === 'pair') {
-      const text = pairTitle(item);
-      const n = numbers.get(item.id) ?? 1;
-      const width = labelWidth(ctx, text, n);
-      const at = pairLabel(item, width);
-      return contains(labelBounds(ctx, at, text, n), point, 4)
+      return contains(commentBounds(ctx, item, number), point, 4)
         || hitsOutline(item.a.rect, point) || hitsOutline(item.b.rect, point);
     }
     if (isNote(item)) {
-      return contains(labelBounds(ctx, noteAt(item), item.note, numbers.get(item.id) ?? undefined), point, 3)
+      return contains(commentBounds(ctx, item, number), point, 3)
         || (item.target !== null && hitsOutline(item.target.rect, point));
     }
     return item.type === 'arrow' ? hitsArrow(item.from, item.to, point) : hitsOutline(boundsOf(item), point);
