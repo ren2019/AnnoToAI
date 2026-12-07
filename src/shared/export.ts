@@ -21,12 +21,16 @@ function oneLine(value: string) {
   return value.replace(/\r?\n/g, ' ');
 }
 
+function escapeCommentBlockStart(line: string) {
+  return line.replace(/^([ \t]*(?:[0-9]{1,9})?)([-`~#>*_+=\[<|.)\\])/, '$1\\$2');
+}
+
 export function itemLines(data: PageExport) {
   return data.items.flatMap(item => {
     const comment = (item.note || t('noComment')).split(/\r\n?|\n/);
     const title = comment.map((line, index) => {
       const prefix = index === 0 ? (item.n === null ? '-' : marker(item.n)) + ' ' : '   ';
-      return prefix + line + (index < comment.length - 1 ? '  ' : '');
+      return prefix + escapeCommentBlockStart(line) + (index < comment.length - 1 ? '  ' : '');
     });
     if (item.type === 'pair') {
       const descriptions = [relationText(item.relation), ...alignmentText(item.relation)];

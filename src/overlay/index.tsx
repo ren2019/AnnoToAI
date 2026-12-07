@@ -128,7 +128,7 @@ function open() {
   }, () => undefined);
   let sidebarOpen = false;
   let reveal: { id: string } | undefined;
-  let sidebarClick: number | undefined;
+  let lastCanvasClick: string | undefined;
   let deliveryStatus = '';
   let copyPath: string | undefined;
   let loading = true;
@@ -169,7 +169,7 @@ function open() {
   }
 
   function toggleSidebar() {
-    clearTimeout(sidebarClick);
+    lastCanvasClick = undefined;
     sidebarOpen = !sidebarOpen;
     refresh();
   }
@@ -327,7 +327,7 @@ function open() {
   }
 
   function choose(next: Tool) {
-    clearTimeout(sidebarClick);
+    lastCanvasClick = undefined;
     panel = null;
     tool = next;
     selected = undefined;
@@ -374,7 +374,7 @@ function open() {
   }
 
   function exit() {
-    clearTimeout(sidebarClick);
+    lastCanvasClick = undefined;
     requestCapture?.release();
     activeOverlay = undefined;
     listeners.abort();
@@ -484,7 +484,7 @@ function open() {
     if (tool === 'click' && panel && !event.composedPath().includes(host)) togglePanel(null);
   }, { signal, capture: true });
   canvas.addEventListener('pointerdown', event => {
-    clearTimeout(sidebarClick);
+    lastCanvasClick = undefined;
     if (tool === 'click' || !event.isPrimary || event.button !== 0 || editing || busy || loading || requestCapture) return;
     if (!chrome.runtime?.id) {
       status = t('extensionUpdated');
@@ -523,6 +523,7 @@ function open() {
       if (item) {
         moving = { item, from: point, dragged: false };
         canvas.setPointerCapture(event.pointerId);
+        refresh();
       } else {
         const element = event.altKey ? null : elementAt(canvas, clientPoint(event));
         const rect = pickRect(element);
@@ -565,17 +566,10 @@ function open() {
       if (Math.hypot(to.x - from.x, to.y - from.y) >= 3) {
         commit(items.map(candidate => candidate.id === item.id ? moved(item, { x: to.x - from.x, y: to.y - from.y }) : candidate));
       } else if (!dragged) {
-        const show = () => {
-          if (!items.some(candidate => candidate.id === item.id)) return;
-          sidebarOpen = true;
-          reveal = { id: item.id };
-          refresh();
-        };
-        const sidebar = content.querySelector('.annotation-sidebar[hidden]')?.getBoundingClientRect();
-        const coversClick = sidebar && event.clientX >= sidebar.left && event.clientX <= sidebar.right
-          && event.clientY >= sidebar.top && event.clientY <= sidebar.bottom;
-        if (coversClick) sidebarClick = window.setTimeout(show, 500);
-        else show();
+        if (!sidebarOpen && isComment(item)) lastCanvasClick = item.id;
+        sidebarOpen = true;
+        reveal = { id: item.id };
+        refresh();
       }
     } else if ((drag?.type === 'rect' || drag?.type === 'arrow') && Math.hypot(to.x - drag.from.x, to.y - drag.from.y) >= 3) {
       commit([...items, { ...drag, to }]);
@@ -584,17 +578,29 @@ function open() {
     paint();
   }, { signal });
   canvas.addEventListener('pointercancel', () => { drag = moving = undefined; paint(); }, { signal });
-  canvas.addEventListener('dblclick', event => {
-    clearTimeout(sidebarClick);
-    if (!isNoteTool(tool) || event.altKey || editing || busy || loading || requestCapture) return;
+  function editClickedComment(event: MouseEvent, expected?: string) {
+    if (!isNoteTool(tool) || event.altKey || editing || busy || loading || requestCapture) return false;
     const item = hit(surface.ctx, items, { x: event.clientX + scrollX, y: event.clientY + scrollY });
-    if (item && isComment(item)) {
-      editing = item;
-      clearHover();
-      refresh();
-      paint();
+    if (!item || !isComment(item) || (expected !== undefined && item.id !== expected)) return false;
+    editing = item;
+    clearHover();
+    refresh();
+    paint();
+    return true;
+  }
+
+  canvas.addEventListener('dblclick', event => { editClickedComment(event); }, { signal });
+  window.addEventListener('click', event => {
+    const path = event.composedPath();
+    if (path.includes(canvas) || !lastCanvasClick) return;
+    const expected = lastCanvasClick;
+    lastCanvasClick = undefined;
+    const sidebar = content.querySelector('.annotation-sidebar');
+    if (event.detail === 2 && sidebar && path.includes(sidebar) && editClickedComment(event, expected)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
     }
-  }, { signal });
+  }, { signal, capture: true });
   window.addEventListener('keydown', event => {
     if (event.key === 'Alt' && isNoteTool(tool) && (hover || pendingHover)) {
       clearHover();
@@ -602,7 +608,7 @@ function open() {
     }
     if (event.key === 'Escape') {
       event.preventDefault();
-      clearTimeout(sidebarClick);
+      lastCanvasClick = undefined;
       if (editing) finishNote(null);
       else if (panel) {
         if (panel === 'about' && shadow.activeElement?.closest('#annotoai-about')) {

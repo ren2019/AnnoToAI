@@ -1447,7 +1447,11 @@ try {
       await openFree(clientWidth - 35, clientHeight - 44);
       const edge = await editor.boundingBox();
       assert.ok(edge.x + edge.width <= clientWidth - 11);
-      assert.ok(edge.y >= 11 && edge.y + edge.height < clientHeight - 44);
+      assert.ok(edge.y >= 11 && edge.y + edge.height <= clientHeight - 11);
+      assert.ok(edge.y + edge.height < clientHeight - 44 || edge.x + edge.width < clientWidth - 35);
+      const toolbar = await host.getByRole('toolbar').boundingBox();
+      assert.ok(edge.x >= toolbar.x + toolbar.width || edge.x + edge.width <= toolbar.x
+        || edge.y >= toolbar.y + toolbar.height || edge.y + edge.height <= toolbar.y);
       await field.fill('Discarded comment');
       await button('取消').click();
       await openFree(430, 380);
@@ -1467,6 +1471,8 @@ try {
       await button('文字').click();
       await page.mouse.click(150, 400);
       await note('Pick this comment');
+      await page.mouse.click(450, 300);
+      await note('Another comment');
       const group = pageGroup('Comment sidebar host');
       await showSidebar();
       await choosePage('Comment sidebar host').uncheck();
@@ -1481,6 +1487,13 @@ try {
       assert.equal(await choosePage('Comment sidebar host').isChecked(), false);
       assert.equal(await host.getByRole('textbox').count(), 0);
 
+      await page.mouse.move(470, 300);
+      await page.mouse.down();
+      await page.mouse.move(510, 330);
+      await page.mouse.move(470, 300);
+      await page.mouse.up();
+      assert.equal(await group.getByRole('button', { name: 'Another comment', exact: true }).getAttribute('aria-current'), 'true');
+      assert.equal(await group.getByRole('button', { name: 'Pick this comment', exact: true }).getAttribute('aria-current'), null);
       await hideSidebar();
       await page.mouse.move(170, 400);
       await page.mouse.down();
@@ -1496,12 +1509,17 @@ try {
       const right = await page.evaluate(() => document.documentElement.clientWidth - 115);
       await page.mouse.click(right, 400);
       await note('Right edge comment');
-      await page.mouse.dblclick(right + 15, 400, { delay: 60 });
-      assert.equal(await textComment.inputValue(), 'Right edge comment');
-      assert.equal(await sidebar.isVisible(), false);
-      await button('取消').click();
       await page.mouse.click(right + 15, 400);
-      await poll(async () => (await group.getByRole('button', { name: 'Right edge comment', exact: true }).getAttribute('aria-current')) === 'true');
+      const rightRow = group.getByRole('button', { name: 'Right edge comment', exact: true });
+      await poll(async () => (await rightRow.getAttribute('aria-current')) === 'true');
+      const actualHit = await host.evaluate((node, x) => Boolean(node.shadowRoot.elementFromPoint(x, 400)?.closest('.annotation-sidebar')), right + 15);
+      assert.equal(actualHit, true);
+      await page.mouse.click(right + 15, 400, { clickCount: 2 });
+      assert.equal(await textComment.inputValue(), 'Right edge comment');
+      await button('取消').click();
+      await hideSidebar();
+      await page.mouse.click(right + 15, 400);
+      await poll(async () => (await rightRow.getAttribute('aria-current')) === 'true');
       assert.equal(await choosePage('Comment sidebar host').isChecked(), false);
       await button('退出标注').click();
       await host.waitFor({ state: 'detached' });

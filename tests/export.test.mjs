@@ -56,6 +56,16 @@ test('multiline comments keep line breaks in copied Markdown, export and JSON', 
   assert.equal(JSON.parse(json(data)).items[0].note, note);
 });
 
+test('pasted comment fences cannot open a Markdown block across later annotations', () => {
+  const note = 'Pasted example\n~~~js\nconst x = 1\n```js\n# Heading\n2. List';
+  const items = [{ ...notes[0], note }, notes[2]];
+  const data = pageExport(page, env, items);
+  const text = markdown(data);
+  assert.ok(text.includes('   \\~~~js  \n   const x = 1  \n   \\```js  \n   \\# Heading  \n   2\\. List'));
+  assert.match(text, /② Free point/);
+  assert.equal(JSON.parse(json(data)).items[0].note, note);
+});
+
 test('export selection requires ordered, distinct URL and revision references', () => {
   const selected = { url: page.url, revision: '1' };
   assert.ok(isDraftSelection([selected]));

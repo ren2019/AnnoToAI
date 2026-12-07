@@ -187,7 +187,7 @@
   box-shadow: var(--magpie-shadow);
   overflow: hidden;
 }
-.annotation-sidebar[hidden] { display: flex; visibility: hidden; pointer-events: none; }
+.annotation-sidebar[hidden] { display: none; }
 .sidebar-header, .sidebar-footer { padding: 10px 12px; }
 .sidebar-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); }
 .sidebar-header h2 { margin: 0; font-size: 15px; font-weight: 700; }
