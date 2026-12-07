@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import Ajv from 'ajv';
-import { json, markdown, pageExport } from '../src/shared/export.ts';
+import { draftsMarkdown, json, markdown, pageExport } from '../src/shared/export.ts';
+import { isDraftSelection } from '../src/shared/export-session.ts';
 import { retryCapture } from '../src/shared/capture.ts';
 
 const page = { title: 'Store', url: 'https://example.test/', capturedAt: '2026-12-03T14:05:00Z' };
@@ -30,6 +31,26 @@ test('JSON and Markdown agree on page, ordered notes and target', async () => {
   const text = markdown(data);
   assert.match(text, /Store[\s\S]*① Shorten heading[\s\S]*#shop[\s\S]*② Free point/);
   assert.doesNotMatch(text, /extensionVersion|1\.25|"rect"/);
+});
+
+test('copy text keeps page order, URLs, and page-local numbering', () => {
+  const first = { ...page, env, updatedAt: page.capturedAt, revision: '1', items: notes };
+  const second = {
+    ...first, url: 'https://example.test/closed', title: 'Closed page', revision: '2',
+    items: [{ ...notes[2], note: 'Move the button' }, { ...notes[2], type: 'text', note: 'Plain label' }],
+  };
+  assert.match(draftsMarkdown([first]), /\*\*Page:\*\* Store[\s\S]*① Shorten heading/);
+  const text = draftsMarkdown([second, first]);
+  assert.match(text, /## 1\. Closed page[\s\S]*https:\/\/example\.test\/closed[\s\S]*① Move the button[\s\S]*- Plain label[\s\S]*## 2\. Store[\s\S]*① Shorten heading/);
+  assert.doesNotMatch(text, /shot\.png|Screenshot|Captured/);
+});
+
+test('export selection requires ordered, distinct URL and revision references', () => {
+  const selected = { url: page.url, revision: '1' };
+  assert.ok(isDraftSelection([selected]));
+  assert.equal(isDraftSelection([selected, { ...selected, revision: '2' }]), false);
+  assert.equal(isDraftSelection([{ url: page.url }]), false);
+  assert.equal(isDraftSelection([]), false);
 });
 
 test('capture only retries rate limits with an upper bound of four attempts', async () => {

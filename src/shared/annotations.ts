@@ -24,6 +24,11 @@ export function isNote(item: Annotation): item is Note {
   return item.type === 'callout' || item.type === 'text';
 }
 
+export function noteLabelRect(item: Note) {
+  // Earlier text labels were positioned directly at their saved click point.
+  return item.type === 'callout' || item.offset ? item.target?.rect : undefined;
+}
+
 export function numbered(items: readonly Annotation[]) {
   let n = 0;
   return items.flatMap(item => isComment(item) ? [{ ...item, n: item.type === 'text' ? null : ++n }] : []);
@@ -51,7 +56,7 @@ export function shift(point: Point, delta: Point): Point {
 
 export function moved(item: Annotation, delta: Point): Annotation {
   if (item.type === 'pair') return { ...item, offset: shift(item.offset ?? { x: 0, y: 0 }, delta) };
-  if (isNote(item)) return item.type === 'callout' && item.target
+  if (isNote(item)) return noteLabelRect(item)
     ? { ...item, offset: shift(item.offset ?? { x: 0, y: 0 }, delta) }
     : { ...item, at: shift(item.at, delta) };
   return { ...item, from: shift(item.from, delta), to: shift(item.to, delta) };

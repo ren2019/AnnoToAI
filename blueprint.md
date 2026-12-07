@@ -104,7 +104,7 @@
 | 3.6 | 裁剪到标注区 | 延后·近 | 视口截图本身就是“人看到的上下文”，裁掉反而丢信息；等做了 3.3 再谈 |
 | 3.7 | 动态体积预算 | 应做 | 两级控制：① 长边硬上限 **2048**（模型侧约 1568，留余量）；② 字节预算按面积给 `clamp(0.6 B/px × 像素数, 600 KB, 2 MB)`。先按①降采样再编码，仍超预算就用 `sqrt(预算/实际)` 等比缩，最多 3 轮、最低 0.5×。系数 0.6 由实测反推（2048×1280 → 1.76 MB ≈ 0.67 B/px），文字页面远低于它、不会触发 |
 | 3.8 | 截图失败重试 | 必做 | 四行代码，避免偶发失败 |
-| 3.9 | 进度提示 | 延后·近 | 视口截图 < 100 ms，不需要；随 3.3 |
+| 3.9 | 进度提示 | 已实现 | 侧栏显示正在采集的页序与所选页数 |
 | 3.10 | 内存中止护栏 | 应做 | 按 `width × height × 4` 预估超过上限（默认 100 MB）直接中止并给可读错误，避免 canvas 撑爆标签页；分辨率与字节预算归 3.7 |
 
 ### 能力域 4 · 意图（标注原语）
@@ -135,7 +135,7 @@
 | 5.2 | `scrollY` / 视口 / 文档尺寸 | 必做 | 视觉缺陷常与滚动位置强相关 |
 | 5.3 | 状态备注 | 应做 | 可选输入框，**默认留空**，不自动探测（猜不准反而误导）；内容随该条标注进 Markdown 与 JSON |
 | 5.4 | 时间戳 / 文件名规则 | 必做 | 归档与去重 |
-| 5.5 | 每页标注草稿 | 应做 | 按 URL 存一份草稿：在 A 页画完跳 B 页，回来还在。草稿是 6.12「复制全部」的数据来源；不做定时清理，只在“清空本页”时移除 |
+| 5.5 | 每页标注草稿 | 应做 | 按 URL 存一份草稿：在 A 页画完跳 B 页，回来还在。草稿供侧栏浏览和选页。移除最后一条标注后删除该页草稿 |
 | 5.6 | 配额淘汰逻辑 | 延后·远 | 随 5.5 一并去掉 |
 | 5.7 | 面板位置记忆 | 延后·远 | 没有面板 |
 | 5.8 | 环境指纹 `env` | 应做 | `dpr` / 缩放 / 视口决定换行与像素对齐，`engine` / `browser` / `os` / 扩展版本帮助判断字体渲染差异；**不记进程 ID**。只进 JSON，不进 Markdown 正文 |
@@ -146,15 +146,15 @@
 |---|---|---|---|
 | 6.1 | Markdown 变更清单 | 必做 | 人读、直接粘贴 |
 | 6.2 | JSON（带 schema 版本） | 必做 | 机器读、可 diff、可回归 |
-| 6.3 | 剪贴板多类型写入 | 必做 | 最少操作数 |
-| 6.4 | 两段式复制提示 | 应做 | **仅用于回退**：只有 `ClipboardItem`（Promise 值）写入失败时才出现，成功路径完全不打扰 |
+| 6.3 | 复制文字 | 必做 | 单页和多页都写入纯文字 Markdown |
+| 6.4 | 手动复制路径 | 应做 | 另存后自动复制路径失败时，显示「复制路径」按钮 |
 | 6.5 | 另存为文件 | 必做 | 两种形态，同一目录：① **散文件**（默认）单页 3 个、多页 N+2；② **zip**（可选）单页 `pack.zip`、多页 `pack.zip` 内含 N+2 项。zip 用内置约 60 行 store 写入器生成，无第三方库 |
 | 6.6 | 工作区目录写入 | 延后·远 | 手势时序 + 权限 + 句柄，全是高成本低收益 |
 | 6.7 | 多工作区管理 | 延后·远 | 6.5 + 系统文件夹即可替代 |
 | 6.8 | IndexedDB 句柄缓存 | 延后·远 | 随 6.6 一并去掉 |
 | 6.9 | 自动聚焦固定厂商的标签页 | 延后·远 | 绑定单一厂商，且需额外权限 |
 | 6.10 | 设置项 | 改形态 | 四个选项放在工具栏 **☰ 面板**（与标注列表分开）：裁剪到标注区、另存形态（散文件 / zip）、另存后复制路径、复制后动作 |
-| 6.12 | 复制全部（跨页汇总） | 应做 | 与「复制本页」并列的第二个动作：把已有草稿按页面分组拼成一份文本。编号**每页从 ① 重新开始**；图片不合并（剪贴板一次只放一张图），文本里注明“其余页截图需逐页复制” |
+| 6.12 | 跨页选页 | 应做 | 复制文字和导出图文共用侧栏的选页范围，编号每页从 ① 重新开始 |
 | 6.13 | 另存并复制路径 | 应做 | 复制刚保存物的**绝对路径**，两种形态都适用：zip → `…/pack.zip`；散文件 → 导出目录路径（由任一文件的 `filename` 取 dirname）。路径取自 `chrome.downloads.search().filename`（FSA 句柄只有目录名） |
 | 6.11 | 复制后动作（自定义） | 应做 | 泛化为用户可配：`none` / `tab`（按 URL 聚焦标签页）/ `scheme`（如 `codex://`）/ `shortcuts`（如 `shortcuts://run-shortcut?name=…`）。默认 `none`，失败静默。`helper` 型本地服务只留扩展点不实现 |
 
@@ -167,7 +167,7 @@
 | 7.3 | options 许可页 | 延后·远 | 随 7.1 |
 | 7.4 | 弹窗内付费入口 | 延后·远 | 随 7.1 |
 | 7.5 | 浮动面板 | 延后·远 | 纯 UI 工程，替换为一条工具栏 |
-| 7.6 | 标注列表 | 应做 | 点击复制本页前的**本页标注**按钮展开列表，支持查看编号与标签、删除、点行定位和清空本页 |
+| 7.6 | 标注侧栏 | 应做 | 工具栏按钮独立开关侧栏。侧栏按 URL 分组，提供展开、勾选、定位、编辑、删除和清空 |
 | 7.7 | 反馈链接 | 延后·远 | 自用无意义 |
 | 7.8 | 遥测 / 分析 | 延后·远 | 保持无上报 |
 
@@ -182,7 +182,7 @@
 | 延后·远 (P3) | 22 | 30% |
 | 合计 | 74 | 100% |
 
-- **延后·近**：1.8、3.3、3.4、3.5、3.6、3.9、4.7、4.10，见 [`ROADMAP.md`](ROADMAP.md) §1–§4。3.7 已在实测后上移为「应做」。
+- **延后·近**：1.8、3.3、3.4、3.5、3.6、4.7、4.10，见 [`ROADMAP.md`](ROADMAP.md) §1–§4。3.7 已在实测后上移为「应做」。
 - **延后·远**：22 项原判“删除”的能力，见 [`ROADMAP.md`](ROADMAP.md) §5。不是永久拒绝，只是没有触发条件、也没有排期。
 
 
@@ -192,8 +192,8 @@
 
 1. 点扩展图标（或 `⌥⇧M`）进入标注模式；
 2. 画矩形 / 箭头 / 编号 / 文字，指出“这里要改什么”；
-3. 点“复制”，剪贴板里同时有**带标注的截图**和**结构化 Markdown**；
-4. 直接粘进 Claude / ChatGPT / Cursor 等 AI 对话。
+3. 打开标注侧栏，勾选要交付的页面；
+4. 复制 Markdown 到 AI 对话，或导出带标注的截图和说明。
 
 非目标（第一版明确不做）：
 
@@ -242,7 +242,7 @@ AnnoToAI/
 
 三条约束：
 
-- **React 只负责工具栏与两个面板**。画布、命中测试、截图、序列化都是原生 TS，不受 React 生命周期影响。
+- **React 只负责工具栏与面板**。画布、命中测试、截图、序列化都是原生 TS，不受 React 生命周期影响。
 - **UI 挂进 shadow root**，隔离宿主页与扩展的样式。宿主页样式兼容要求见 §14。
 - **构建产物必须可复核**：`dist/content.js` 是单个 IIFE，gzip 预算 **≤ 130 KB**（原型实测 108 KB），超了就让构建失败。
 
@@ -276,73 +276,25 @@ AnnoToAI/
 ## 5. 运行时流程
 
 ```text
-点击图标 / 快捷键
-  └─ background 查当前 tab
-      ├─ 先 tabs.sendMessage({type:'SM_TOGGLE'})
-      │    └─ 成功 = 已注入，直接开关
-      └─ 失败 = 未注入
-           ├─ scripting.insertCSS(overlay.css)
-           ├─ scripting.executeScript(overlay.js)
-           └─ overlay.js 启动时自动 activate()
+点击图标或快捷键
+  └─ background 向当前标签页发送 toggle
+      └─ 未注入时执行 content.js，再发送 activate
 
 标注模式
-  ├─ 画布覆盖全文档，工具栏默认停靠在底部
-  ├─ 工具：选择 / 矩形 / 箭头 / 编号 / 文字 / 撤销 / 复制 / 退出
-  └─ Esc：先取消选中，再退出
+  ├─ 画布覆盖网页，工具栏默认停靠在底部
+  └─ 标注侧栏浮在网页右侧，展开页面组即可浏览，勾选页面才加入交付范围
 
-复制
-  ├─ 隐藏工具栏（visibility:hidden）
-  ├─ 等一帧，确保隐藏已上屏
-  ├─ sendMessage({type:'SM_CAPTURE'}) → background captureVisibleTab
-  ├─ 恢复工具栏
-  └─ navigator.clipboard.write([image/png + text/plain])
+交付
+  ├─ 复制文字读取所选草稿并写入纯文字 Markdown
+  └─ 导出图文验证所选草稿版本与标签页，逐页临时绘制正式标注并截图
+      └─ 所有页面都验证通过才写出 PNG、Markdown、JSON 或 ZIP
 ```
 
-`SM_TOGGLE` 的兜底注入要注意：`tabs.sendMessage` 在未注入时会 reject，正好当作“未注入”的信号；不要用 `chrome.runtime.lastError` 之外的猜测。
+## 6. 后台与截图
 
-## 6. background.js
+`src/background.ts` 负责按需注入、切换标注模式和处理导出请求。`src/export-selected.ts` 按选页顺序校验草稿的 URL 和版本，再逐页切换活动标签页。每次截图前后都核对活动标签页和完整 URL。遇到浏览器截图频率限制时最多重试三次。
 
-```js
-const CAPTURE_RETRIES = 4;
-
-async function toggle(tab) {
-  if (!tab || !tab.id) return;
-  try {
-    await chrome.tabs.sendMessage(tab.id, { type: 'SM_TOGGLE' });
-    return; // 已注入：只开关
-  } catch { /* 未注入，继续 */ }
-  try {
-    await chrome.scripting.insertCSS({ target: { tabId: tab.id }, files: ['content/overlay.css'] });
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content/overlay.js'] });
-  } catch { /* chrome:// / Web Store 等受限页面，静默失败 */ }
-}
-
-chrome.action.onClicked.addListener(toggle);
-chrome.commands.onCommand.addListener(async (cmd) => {
-  if (cmd !== 'toggle') return;
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  toggle(tab);
-});
-
-function capture(sendResponse, attempt = 0) {
-  chrome.tabs.captureVisibleTab(null, { format: 'png' }, (dataUrl) => {
-    const err = chrome.runtime.lastError;
-    if (!err) return sendResponse({ ok: true, dataUrl });
-    const msg = err.message || '';
-    if (msg.includes('MAX_CAPTURE') && attempt < CAPTURE_RETRIES) {
-      return setTimeout(() => capture(sendResponse, attempt + 1), 650);
-    }
-    sendResponse({ ok: false, error: msg });
-  });
-}
-
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg && msg.type === 'SM_CAPTURE') {
-    capture(sendResponse);
-    return true; // 异步 sendResponse
-  }
-});
-```
+临时渲染层使用当前页面的视口，仅绘制草稿中的标注。输出前再验证所选草稿版本。扩展主动切换过标签页时，任务结束后返回发起标签页。用户主动切页则取消任务并保留用户选择。
 
 ## 7. 数据模型
 
@@ -377,9 +329,9 @@ const annotation = {
 - `window.resize` 时重设 canvas 尺寸并重绘（重设尺寸会清空位图）。
 - 绘制期间用 `requestAnimationFrame` 合并 preview 重绘；自由手写每帧最多追加一个点，整笔点数上限 1,000。
 - 命中测试：
-  - rect / arrow / callout / text：轴对齐 bbox 包含点；
+  - 矩形边线、箭头线段、元素外框和标注标签可命中；
   - freehand：点到线段的距离 < `width/2 + 6`；
-  - 选择工具取“最上层命中”的标注。
+  - 「编号」和「文字」取最上层命中的标注。点外框内的空处仍可新建标注。
 
 ## 9. 元素定位（selector）
 
@@ -514,39 +466,9 @@ Markdown 给人读、直接粘贴；JSON 给 agent 读、可 diff、可回归。
 
 ### 10.3 剪贴板
 
-```js
-const pngBlob = await (await fetch(dataUrl)).blob();
-const mdBlob = new Blob([markdown], { type: 'text/plain' });
+「复制文字」直接从侧栏选择的草稿生成 Markdown，并在点击时写入纯文字。关闭的页面也可复制。若设置了复制后动作，扩展在写入成功后执行。
 
-try {
-  await navigator.clipboard.write([
-    new ClipboardItem({ 'image/png': pngBlob, 'text/plain': mdBlob })
-  ]);
-} catch {
-  // 回退：先写图片，再提示用户点第二个按钮复制文字。
-  // 不要在同一次点击里连续 await 两种写入——用户手势可能已过期。
-  await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
-  showCopyNotesButton(markdown); // 第二次真实点击再 writeText
-  download(pngBlob, filename + '.png');
-}
-```
-
-按钮文案要给出明确反馈：`已复制图片+文字` / `已复制图片，文字需再点一次`。
-
-**手势时效是这里的隐藏杀手**：`navigator.clipboard.write()` 要求调用时仍有用户激活，而激活在数秒后过期。全页截图可能耗时十几秒，若先 `await` 截图再写剪贴板，会抛 `NotAllowedError`。正确做法是把 Promise 直接塞进 `ClipboardItem`，让写操作发生在手势新鲜的那一刻：
-
-```js
-const capturePromise = performCapture();            // 关键：不 await
-const md = serializeMarkdown();                     // 同步可得
-await navigator.clipboard.write([
-  new ClipboardItem({
-    'image/png': capturePromise,                    // 接受 Promise<Blob>
-    'text/plain': new Blob([md], { type: 'text/plain' })
-  })
-]);
-```
-
-只有这条路径失败时，才回退到“下载 PNG + 提示二次点击复制文本”。
+「另存后复制路径」在点击时创建接收下载路径的纯文字剪贴板项。自动复制失败时，可点「复制路径」。
 
 ### 10.4 复制后动作（自定义跳转）
 
@@ -578,14 +500,11 @@ await navigator.clipboard.write([
 - `scheme` / `shortcuts` 都是“开一个 URL 交给系统”，扩展侧不需要新权限；
 - 不内置任何厂商默认值，首次安装为 `none`。
 
-### 10.5 两种复制：本页 / 全部
+### 10.5 复制文字与导出图文
 
-对应 §0.1 `5.5` 与 `6.12`。两个动作共用同一套序列化，只是取的数据范围不同。
+两种动作共用侧栏勾选范围，按草稿更新时间和 URL 排序。组的展开状态与勾选状态独立。本页有草稿时默认展开并选中。每页编号从 ① 开始。
 
-| 动作 | 数据范围 | 图片 | 编号 |
-|---|---|---|---|
-| 复制本页 | 当前 URL 的草稿 | 当前视口截图 | 本页内 ①②③ |
-| 复制全部 | 所有有草稿的页面，按 `updatedAt` 升序 | 只带当前页那一张（剪贴板一次一张图） | **每页从 ① 重新开始** |
+导出逐页匹配已打开的完整 URL，优先匹配发起标签页。其他 URL 必须唯一匹配。如果页面关闭、导航、视口变化或草稿版本改变，侧栏显示受影响页。用户可以修正页面或调整选择后重试。
 
 跨页文本：
 
@@ -607,9 +526,6 @@ await navigator.clipboard.write([
    Selector: `main > section.pricing`
    Note: 鼠标悬停时的状态
 
----
-
-*其余页面的截图需逐页「复制本页」获取。*
 ```
 
 跨页 JSON：
@@ -629,10 +545,7 @@ await navigator.clipboard.write([
 约定：
 
 - 单页导出沿用 10.2b 的 `page` / `items` 结构；多页导出改包成 `pages[]`，`schema` 不变（下游按 `pages` 是否存在区分）；
-- 编号每页独立，因为截图是逐页的；
-- 文本里必须显式写“其余页截图需逐页复制”，否则 agent 会以为拿到了全部证据；
-- **剪贴板一次只能放一张图**：实测 `navigator.clipboard.write([itemA, itemB])` 直接抛 `NotAllowedError: Support for multiple ClipboardItems is not implemented`。多页图片只能走“另存”，不能走复制；
-- “纵向拼成一张联系表”技术上可行，但模型侧会把长边压到约 1568 px，三页以上每页文字糊到不可读，**不做**；
+- 导出 Markdown 和 JSON 引用同页截图文件名。截图只保留网页和该页已提交标注。
 - 草稿按 URL 去重，同一页多次编辑覆盖旧草稿，不保留版本。
 
 ### 10.6 交付形态：复制 / 另存 / 另存并复制路径
@@ -641,7 +554,7 @@ await navigator.clipboard.write([
 
 | 动作 | 落到哪里 | 单页 | 多页（N） | 接收方 |
 |---|---|---|---|---|
-| 复制 | 剪贴板 | `image/png` + Markdown | Markdown（见 10.5） | 网页聊天 |
+| 复制文字 | 剪贴板 | Markdown | 多页 Markdown（见 10.5） | 网页聊天 |
 | 另存 | Downloads 下一个目录 | 3 个文件 / `pack.zip` | N + 2 个文件 / `pack.zip` | 本地 agent：读文件；zip 用于存档或转发 |
 | 另存并复制路径 | 同“另存”，剪贴板换成路径 | 导出目录路径，或 `pack.zip` 的路径 | 同左 | 本地 agent：直接要路径 |
 
@@ -719,10 +632,14 @@ AnnoToAI/2026-12-03_1430/changes.json    ← 一份，pages[]
 工具栏从左到右排列：
 
 ```
-[手柄] [选择 ▭ → ① T 尺子 撤销 重做]  |  [列表 4] [复制本页] [复制全部] [另存]  |  [设置] [ⓘ] [✕]
+[手柄] [点击 ▭ → ① T 尺子 撤销 重做]  |  [列表 4]  |  [设置] [收起] [ⓘ] [✕]
 ```
 
-复制本页、复制全部、另存和本页标注列表在工具栏上使用图标与操作提示，列表旁保留数量。另存形态在设置中选择。
+「点击」使用手指图标。点击时画布继续显示已有标注，网页按钮、链接和输入框照常响应。切换回标注工具即可继续编辑。
+
+进入标注后默认使用「编号」。「编号」和「文字」均可点元素创建标注、点已有标注选中或拖动、双击编辑备注。新建编号标注时显示编号，编辑已有标注时沿用其原有样式。
+
+工具栏的列表按钮显示本页标注条数。侧栏提供「复制文字」和「导出图文」。在设置中选择散文件或 ZIP。
 
 设置可将工具栏停靠在页面顶部或底部。拖动手柄可自由摆放，位置跨页跨会话保存。悬停或聚焦工具栏按钮可查看操作提示。
 
@@ -731,21 +648,21 @@ AnnoToAI/2026-12-03_1430/changes.json    ← 一份，pages[]
 - **图标统一用 [lucide](https://lucide.dev)**（`lucide-react`），不自己画 SVG，不混用两套图标集。
 - **界面组件用 [`ren2019/magpie-ui`](https://github.com/ren2019/magpie-ui)**（React 19，shadcn 风格）：Button、Badge、Separator、Checkbox、RadioGroup、Select、Typography 等直接用；面板外壳用它的语义色变量（`--background`、`--foreground`、`--border`、`--magpie-card-base`、`--magpie-shadow`），不自造配色。
 - 原型阶段已按此实现并验收，见下方的窗口尺寸检查。
-- **React 只包 UI 层**：工具栏与两个面板；画布、命中测试、截图、序列化仍是原生 TS。产物为单个 IIFE，gzip 预算 ≤ 130 KB（实测 108 KB，其中 magpie CSS 约 9 KB）。
+- **React 只包 UI 层**：工具栏与面板；画布、命中测试、截图、序列化仍是原生 TS。产物为单个 IIFE，gzip 预算 ≤ 130 KB（实测 108 KB，其中 magpie CSS 约 9 KB）。
 - 依赖来源需注意：magpie-ui 目前**只提供 tarball**，未发布 npm。构建时要么 vendor 一份 `dist`，要么在 CI 里 `pnpm pack` 后安装；不要指向 git URL，避免构建不可复现。
 
 ### 面板分工
 
 | 入口 | 面板 | 内容 | 生命周期 |
 |---|---|---|---|
-| **本页标注按钮** | 本页标注 | 编号、标签、× 删除、点行定位、清空本页 | 随页面变化，不持久 |
+| **本页标注按钮** | 标注侧栏 | 跨页草稿、定位、编辑、删除、清空、选页和交付 | 用户改选后，在该标签页的浏览器会话中保留勾选 |
 | **信息图标** | 关于 | 已安装版本、GitHub 源码、问题反馈 | 点击展开 |
 | **☰** | 设置 | 裁剪到标注区、另存形态（散文件 / zip）、另存后复制路径、复制后动作 | 持久，存 `chrome.storage.local`，跨页跨会话 |
 
 规则：
 
-- 面板互斥，打开一个时关闭其他面板。
-- 点面板外、按 `Esc`、切换变体都关闭；
+- 标注侧栏独立于工具栏。设置和关于互斥。
+- 可通过侧栏关闭按钮或 `Esc` 收起侧栏；
 - 角标数字 = 当前页草稿条数（`5.5`），跨页切换时跟着变；
 - 设置改动**立即生效并落盘**，不需要“保存”按钮；
 - 面板展开时临时遮挡页面，关闭即恢复；不做常驻遮挡（这是 A 方案相对 deck 的核心收益）。
@@ -778,18 +695,18 @@ AnnoToAI/2026-12-03_1430/changes.json    ← 一份，pages[]
 - [ ] 2.7 / 2.8 元素对标注 + 测量读数（规格见 §17）
 - [ ] 4.6 / 4.8 / 4.9 选中移动删除、撤销重做、双击改标签
 - [ ] 5.3 可选状态备注
-- [ ] 5.5 每页标注草稿 + 6.12 复制全部（每页编号独立）
+- [ ] 5.5 每页标注草稿与 6.12 跨页选页
 - [ ] 5.8 环境指纹 `env`
 - [ ] 2.9 导出前按 selector 重取 rect
 - [ ] 3.7 动态体积预算（长边 ≤ 2048 + 按面积给字节预算）
 - [ ] 3.10 内存中止护栏（默认 100 MB）
 - [ ] 1.5 上下文失效提示、1.10 badge 状态
-- [ ] 6.4 两段式复制提示、6.11 复制后动作（默认 `none`）、6.13 另存并复制路径（依赖 `downloads`）
-- [ ] 7.6 轻量标注列表（核对编号用）
+- [ ] 6.4 手动复制路径、6.11 复制后动作（默认 `none`）、6.13 另存并复制路径（依赖 `downloads`）
+- [ ] 7.6 标注侧栏
 
 ### 之后
 
-P0 与 P1 之外的延后项不再排期，统一见 [`ROADMAP.md`](ROADMAP.md)：全页导出（3.3 / 3.4 / 3.5 / 3.6 / 3.9）、缩放手柄（4.7）、圆/椭圆（4.10）、快捷键引导（1.8）。
+P0 与 P1 之外的延后项不再排期，统一见 [`ROADMAP.md`](ROADMAP.md)：全页导出（3.3 / 3.4 / 3.5 / 3.6）、缩放手柄（4.7）、圆/椭圆（4.10）、快捷键引导（1.8）。
 
 每条都写了触发信号——**没出现那个信号就不启动**，避免为了“看起来完整”而提前做工。
 
@@ -797,7 +714,7 @@ P0 与 P1 之外的延后项不再排期，统一见 [`ROADMAP.md`](ROADMAP.md)�
 
 ## 13. 验收清单
 
-- [ ] 普通文章页：矩形 + 编号 + 复制 → 粘贴到 Claude，图片和文字都在
+- [ ] 普通文章页的粘贴事件含纯文字。导出的 PNG 和 Markdown 对应该页标注
 - [ ] React SPA：标注后切换路由，再切回，扩展不崩（标注可以不恢复）
 - [ ] 有 sticky header：截图里 header 只出现一次（阶段 1 视口截图天然满足）
 - [ ] 深色页面：文字标注可读
@@ -813,7 +730,7 @@ P0 与 P1 之外的延后项不再排期，统一见 [`ROADMAP.md`](ROADMAP.md)�
 - [ ] 复制剪贴板不被长截图拖垮：先构造 `ClipboardItem`（Promise 值）再等截图，5 秒内点击不会因手势过期失败
 - [ ] `afterCopy` 为 `none` 时复制后不产生任何跳转；为 `scheme` 且系统无对应 App 时静默失败
 - [ ] 跨页面：A 页标注后跳转 B 页，若会话激活则 B 页可直接标注，A 页草稿仍在
-- [ ] 复制全部：条目数 = 各页草稿条数之和；编号在每页内从 ① 开始；文本含“其余页截图需逐页复制”提示
+- [ ] 跨页复制仅含选中的草稿，按页重置编号，剪贴板只有纯文字
 - [ ] 角标点开本页列表，☰ 点开设置；两者互斥，`Esc` 与点击外部均可关闭
 - [ ] `dist/content.js` gzip ≤ 130 KB；构建超预算时 CI 失败
 - [ ] 窗口尺寸检查：1600 / 1440 / 1280 / 1024 / 900 / 820 / 760 / 700 宽下，工具栏与面板保持在视口内，动作按钮均为图标
@@ -862,7 +779,7 @@ P0 与 P1 之外的延后项不再排期，统一见 [`ROADMAP.md`](ROADMAP.md)�
 | 单击 | `commitElementCallout(el)`：记录 selector + 文档矩形，画外框与徽标，弹出 label 输入 |
 | `Alt` + 单击 | 走 `placeCallout(x, y)`，自由点放置 |
 | `↑` / `↓` | 可选：把当前元素切换到 `parentElement` / 指针下的子元素 |
-| `Esc` | 有高亮 → 清高亮并切到选择工具；无高亮 → 退出标注模式 |
+| `Esc` | 先取消当前编辑或选中状态。其他工具退回「编号」，「编号」待命时退出标注模式 |
 | 点在空白 / `body` / `html` | 自动降级为自由点放置 |
 
 顶部提示条：`移动鼠标选择元素，点击确认；Alt+点击自由放置；Esc 取消`。
@@ -870,7 +787,7 @@ P0 与 P1 之外的延后项不再排期，统一见 [`ROADMAP.md`](ROADMAP.md)�
 ### 16.3 核心判断
 
 1. **不需要新权限**，也不需要 `chrome.debugger`。DevTools 的 inspect 走 CDP（`DOM.getNodeForLocation` + `Overlay.highlightNode`），扩展拿不到；页面内用 `elementsFromPoint` 可以做到 90%。
-2. **不需要新遮罩**。标注模式的 canvas 已经是全文档、最大 z-index、`pointer-events:all` 的事件层，点击本来就不会落到页面；拾取只是复用它的 `pointermove` / `pointerdown`。
+2. **不需要新遮罩**。拾取复用画布的 `pointermove` / `pointerdown`；切到「点击」工具时，画布通过 `pointer-events:none` 将点击交给网页。
 3. **高亮层独立于 canvas**。单独一个 `position:fixed` 的 div，避免被画进截图、避免触发 canvas 重绘。
 4. **采样要节流，并做元素变更检测**。每帧最多一次 `elementsFromPoint`；元素没变就不写样式。
 5. **关键控件要能在宿主页 CSS reset 下正常操作**。确认、取消和关闭控制需保留可见状态，并支持 `Enter` 和 `Space`。样式隔离与验收条件见 §14。
@@ -984,8 +901,8 @@ else drawCallout(ann);                   // 原来的点状 callout
 - [ ] 高亮跟手、不闪烁；元素没变时不重复写样式
 - [ ] 点击绑定的元素与高亮一致；100% / 125% 缩放下外框对齐
 - [ ] `Alt` + 点击仍是自由点放置
-- [ ] 点在已有标注上时，选中的是下面的页面元素（拾取模式绕过 `trySelectPress`）
-- [ ] `Esc` 先取消拾取（切到选择工具），再按一次才退出标注模式
+- [ ] 在「编号」或「文字」双击已有标注的标签可编辑，编辑后编号样式按原标注保留
+- [ ] 其他工具待命时按 `Esc` 先切回「编号」，再按一次退出标注模式
 - [ ] 深色页面上高亮与标签可读
 - [ ] 滚动后外框按 selector 重新对齐；元素被移除时保留静态框、不崩溃
 - [ ] iframe 上只框 iframe，不报错

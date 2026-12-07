@@ -4,6 +4,7 @@
   pointer-events: auto;
   touch-action: pan-y;
 }
+.ink.click-through { pointer-events: none; }
 .ui {
   --action-accent: #e8404a;
   color: var(--foreground);
@@ -55,6 +56,7 @@
   padding: var(--toolbar-inset);
 }
 .toolbar [aria-pressed="true"] { color: var(--primary); background: var(--accent); }
+.toolbar[hidden] { display: none; }
 .toolbar svg { flex-shrink: 0; }
 .toolbar [role="separator"] { height: 22px; margin-inline: 2px; }
 .toolbar .dock-grip { width: 24px; cursor: grab; touch-action: none; }
@@ -130,16 +132,6 @@
   justify-content: space-between;
   gap: 8px;
 }
-.annotation-row button:first-child {
-  flex: 1;
-  justify-content: start;
-  min-width: 0;
-  white-space: normal;
-  text-align: start;
-  overflow-wrap: anywhere;
-  font-size: 15px;
-  min-height: 38px;
-}
 .list-number {
   display: inline-grid;
   place-items: center;
@@ -156,9 +148,57 @@
 .panel label { display: flex; gap: 6px; align-items: center; }
 .settings-row { display: block; margin-top: 10px; margin-bottom: 4px; }
 .status button { margin-inline-start: 8px; }
-.shot-controls { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 8px; }
-.shot-controls > div { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 5px; }
-.missing-pages { padding-inline-start: 19px; margin-bottom: 0; }
-.missing-pages li { margin-block: 5px; }
-.missing-pages a { color: var(--primary); }
-.missing-pages small { display: block; overflow-wrap: anywhere; }
+.ink.capture-ink { pointer-events: none; }
+.annotation-sidebar {
+  position: fixed;
+  inset: 12px 12px 12px auto;
+  width: min(348px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+  color: var(--foreground);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--magpie-shadow);
+  overflow: hidden;
+}
+.annotation-sidebar[hidden] { display: none; }
+.sidebar-header, .sidebar-footer { padding: 10px 12px; }
+.sidebar-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); }
+.sidebar-header h2 { margin: 0; font-size: 15px; font-weight: 700; }
+.sidebar-pages { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; }
+.sidebar-page + .sidebar-page { border-top: 1px solid var(--border); }
+.sidebar-page[data-current="true"] { border-inline-start: 2px solid var(--action-accent); }
+.sidebar-page-header { padding: 5px 8px; display: flex; align-items: center; gap: 5px; }
+.sidebar-page-header > button:not(.sidebar-page-toggle) { flex: none; }
+.sidebar-page-header .sidebar-page-toggle { flex: 1; min-width: 0; justify-content: start; padding-inline: 3px; gap: 4px; }
+.sidebar-page-toggle svg { flex: none; }
+.sidebar-page-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.sidebar-page-toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-current, .sidebar-count, .sidebar-selection { color: var(--muted-foreground); font-size: 12px; }
+.sidebar-count { min-width: 1.5ch; text-align: center; font-variant-numeric: tabular-nums; }
+.sidebar-page-body, .sidebar-confirm { padding: 0 8px 8px; }
+.sidebar-page-actions, .sidebar-export-actions { display: flex; gap: 6px; justify-content: end; }
+.sidebar-page > .sidebar-page-actions { padding: 0 8px 8px; }
+.sidebar-confirm p, .sidebar-empty { margin: 4px; overflow-wrap: anywhere; color: var(--muted-foreground); }
+.sidebar-confirm { border-bottom: 1px solid var(--border); margin-bottom: 6px; }
+.sidebar-open-page svg { margin-inline-end: 5px; }
+.annotation-row { gap: 3px; }
+.annotation-row > button:not(.annotation-locate) { flex: none; }
+.annotation-row .annotation-locate, .annotation-static {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  display: flex;
+  justify-content: start;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 5px;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.sidebar-footer { border-top: 1px solid var(--border); display: grid; gap: 6px; }
+.sidebar-status { max-height: 20vh; overflow: auto; overflow-wrap: anywhere; font-size: 13px; }
+.sidebar-status button { margin-inline-start: 6px; }

@@ -1,5 +1,4 @@
 import { t } from './i18n.ts';
-export type Capture = { png: string; zoom: number };
 export type Reply<T> = { ok: true; value: T } | { ok: false; error: string };
 
 export async function send<T>(message: { type: string } & Record<string, unknown>) {
