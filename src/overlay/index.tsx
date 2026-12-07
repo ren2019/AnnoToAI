@@ -42,11 +42,12 @@ function appendOverlay() {
 }
 
 async function prepareCapture({ id, draft, zoom }: PrepareCapture) {
+  const controller = new AbortController();
+  await waitForPaint(controller.signal);
   if (requestCapture || draft.url !== location.href) throw new Error(t('exportRenderer'));
   checkPixelBytes(innerWidth * devicePixelRatio, innerHeight * devicePixelRatio);
   const overlay = activeOverlay;
   let temporary: HTMLElement | undefined;
-  const controller = new AbortController();
   const signature = () => [scrollX, scrollY, innerWidth, innerHeight, devicePixelRatio].join(':');
   const page = { title: draft.title, url: draft.url, capturedAt: new Date().toISOString() };
   let timeout: number | undefined;
@@ -78,8 +79,11 @@ async function prepareCapture({ id, draft, zoom }: PrepareCapture) {
         throw new Error(t('viewportChanged'));
       }
     }
-    window.addEventListener('resize', () => controller.abort(), { signal: controller.signal });
-    window.addEventListener('scroll', () => controller.abort(), { passive: true, signal: controller.signal });
+    function abortIfViewportChanged() {
+      if (signature() !== viewport) controller.abort();
+    }
+    window.addEventListener('resize', abortIfViewportChanged, { signal: controller.signal });
+    window.addEventListener('scroll', abortIfViewportChanged, { passive: true, signal: controller.signal });
     const onVisibility = () => { if (document.hidden) release(); };
     document.addEventListener('visibilitychange', onVisibility, { signal: controller.signal });
     requestCapture = { id, release, async verify(message) {

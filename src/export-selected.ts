@@ -152,10 +152,18 @@ export async function exportSelected(source: chrome.runtime.MessageSender, selec
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       const failure: ExportFailure = { type: 'page-failed', url: page.url, title: page.title, reason };
-      if (initiatorNavigated && await chrome.tabs.get(sourceTab.id).catch(() => undefined)) {
-        const notice: ExportNotice = { initiatorDocumentId: source.documentId, failure };
-        await chrome.storage.session.set({ [exportNoticeKey(sourceTab.id)]: notice });
-        void chrome.tabs.sendMessage(sourceTab.id, { type: 'export-notice-available' }, { frameId: 0 }).catch(() => undefined);
+      if (initiatorNavigated) {
+        const initiator = await chrome.tabs.get(sourceTab.id).catch(() => undefined);
+        if (initiator) {
+          const [frame] = await chrome.scripting.executeScript({
+            target: { tabId: sourceTab.id }, func: () => undefined,
+          }).catch(() => []);
+          if (initiator.pendingUrl || !source.documentId || frame?.documentId !== source.documentId) {
+            const notice: ExportNotice = { initiatorDocumentId: source.documentId, failure };
+            await chrome.storage.session.set({ [exportNoticeKey(sourceTab.id)]: notice });
+            void chrome.tabs.sendMessage(sourceTab.id, { type: 'export-notice-available' }, { frameId: 0 }).catch(() => undefined);
+          }
+        }
       }
       return failure;
     } finally {
