@@ -1,5 +1,6 @@
 import { marker, numbered, type Annotation } from './annotations.ts';
 import { alignmentText, relationText } from './relation.ts';
+import type { Draft } from './drafts';
 import type { Environment } from './env';
 import { t } from './i18n.ts';
 
@@ -61,20 +62,28 @@ export function json(data: PageExport) {
   return JSON.stringify({ schema, ...data }, null, 2) + '\n';
 }
 
-export function pagesMarkdown(pages: PageExport[], currentScreenshot?: string) {
+export function pagesMarkdown(pages: PageExport[]) {
   return [
     `# ${t('changeRequests', pages.length)}`, '',
     ...pages.flatMap((data, index) => [
       `## ${index + 1}. ${oneLine(data.page.title)}`,
       `**${t('url')}:** ${data.page.url}`,
       `**${t('captured')}:** ${data.page.capturedAt}`,
-      ...(!currentScreenshot ? [`**${t('screenshot')}:** ${data.image}`] : []),
+      `**${t('screenshot')}:** ${data.image}`,
       ...(data.env.mode === 'viewport' ? [`**${t('mode')}:** viewport`] : []),
       '', ...itemLines(data),
     ]),
-    ...(currentScreenshot ? [
-      '---', '', `*${t('currentScreenshot', currentScreenshot)}*`, '',
-    ] : []),
+  ].join('\n');
+}
+
+export function draftsMarkdown(drafts: Draft[]) {
+  return [
+    `# ${drafts.length === 1 ? t('editRequest') : t('changeRequests', drafts.length)}`, '',
+    ...drafts.flatMap((draft, index) => [
+      drafts.length === 1 ? `**${t('page')}:** ${oneLine(draft.title)}` : `## ${index + 1}. ${oneLine(draft.title)}`,
+      `**${t('url')}:** ${draft.url}`, '',
+      ...itemLines(pageExport({ title: draft.title, url: draft.url, capturedAt: draft.updatedAt }, draft.env, draft.items)),
+    ]),
   ].join('\n');
 }
 

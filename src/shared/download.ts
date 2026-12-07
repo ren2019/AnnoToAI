@@ -1,7 +1,6 @@
 import { t } from './i18n.ts';
-import { json, pagesJson, pagesMarkdown, shotFilename } from './export.ts';
-import type { ExportBundle } from './clipboard';
-import type { Shot } from './shots';
+import { json, markdown, pagesJson, pagesMarkdown, shotFilename } from './export.ts';
+import type { CapturedPage } from './export-session';
 import { storeZip } from './zip.ts';
 
 export type DownloadFile = { name: string; url: string };
@@ -17,30 +16,22 @@ function dataUrl(text: string, mime: string) {
   return `data:${mime};charset=utf-8,${encodeURIComponent(text)}`;
 }
 
-export function bundleFiles({ png, data, text }: ExportBundle): DownloadFile[] {
+function bundleFiles({ png, data }: CapturedPage): DownloadFile[] {
   return [
     { name: data.image, url: png },
-    { name: 'changes.md', url: dataUrl(text, 'text/markdown') },
+    { name: 'changes.md', url: dataUrl(markdown(data), 'text/markdown') },
     { name: 'changes.json', url: dataUrl(json(data), 'application/json') },
   ];
 }
 
-export function multiFiles(shots: Shot[]): DownloadFile[] {
-  const pages = shots.map((shot, index) => ({ ...shot.data, image: shotFilename(index, shot.url) }));
+export function exportFiles(shots: CapturedPage[]): DownloadFile[] {
+  if (shots.length === 1) return bundleFiles(shots[0]);
+  const pages = shots.map((shot, index) => ({ ...shot.data, image: shotFilename(index, shot.data.page.url) }));
   return [
     ...shots.map((shot, index) => ({ name: pages[index].image, url: shot.png })),
     { name: 'changes.md', url: dataUrl(pagesMarkdown(pages), 'text/markdown') },
     { name: 'changes.json', url: dataUrl(pagesJson(pages), 'application/json') },
   ];
-}
-
-export function isSaveRequest(input: unknown): input is SaveRequest {
-  return !!input && typeof input === 'object' && 'type' in input && input.type === 'save' &&
-    'format' in input && (input.format === 'files' || input.format === 'zip') &&
-    'files' in input && Array.isArray(input.files) && input.files.length >= 1 && input.files.length <= 65535 &&
-    input.files.every((file: unknown) => !!file && typeof file === 'object' &&
-      'name' in file && typeof file.name === 'string' && /^[\w.-]+\.(png|md|json)$/.test(file.name) &&
-      'url' in file && typeof file.url === 'string' && /^data:(image\/png;base64,|text\/markdown;charset=utf-8,|application\/json;charset=utf-8,)/.test(file.url));
 }
 
 export async function pack(files: DownloadFile[]): Promise<DownloadFile> {
@@ -72,9 +63,10 @@ async function completed(id: number) {
   throw new Error(t('downloadTimeout'));
 }
 
-export async function downloadFiles(request: SaveRequest) {
+export async function downloadFiles(request: SaveRequest, verify: () => Promise<void>) {
   const directory = exportDirectory(new Date(), crypto.randomUUID().slice(0, 8));
   const files = request.format === 'zip' ? [await pack(request.files)] : request.files;
+  await verify();
   const ids: number[] = [];
   const paths: string[] = [];
   try {
@@ -85,6 +77,7 @@ export async function downloadFiles(request: SaveRequest) {
       ids.push(id);
       paths.push(await completed(id));
     }
+    await verify();
     const first = paths[0];
     const folder = dirname(first);
     if (!folder || paths.some(path => dirname(path) !== folder)) throw new Error(t('downloadFolders'));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { draftKey, sortedDrafts } from '../src/shared/drafts.ts';
-import { pageExport, pagesMarkdown } from '../src/shared/export.ts';
+import { draftsMarkdown } from '../src/shared/export.ts';
 
 test('latest-per-URL drafts sort by edit time and numbering starts per page', () => {
   const make = (url, title, updatedAt) => ({
@@ -15,8 +15,5 @@ test('latest-per-URL drafts sort by edit time and numbering starts per page', ()
   data[draftKey(a.url)] = updated;
   const drafts = sortedDrafts(data);
   assert.deepEqual(drafts, [b, updated]);
-  const pages = drafts.map(draft => pageExport({
-    title: draft.title, url: draft.url, capturedAt: draft.updatedAt,
-  }, draft.env, draft.items));
-  assert.match(pagesMarkdown(pages, b.url), /## 1\. B[\s\S]*① B[\s\S]*## 2\. A[\s\S]*① A[\s\S]*Use Copy this page/);
+  assert.match(draftsMarkdown(drafts), /## 1\. B[\s\S]*① B[\s\S]*## 2\. A[\s\S]*① A/);
 });

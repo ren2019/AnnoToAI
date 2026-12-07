@@ -4,7 +4,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { dirname, exportDirectory, isSaveRequest, pack } from '../src/shared/download.ts';
+import { dirname, exportDirectory, pack } from '../src/shared/download.ts';
 import { crc32 } from '../src/shared/zip.ts';
 
 test('the store ZIP preserves all bytes and CRC for small, 2 MiB and 6 MiB payloads', async () => {
@@ -33,5 +33,4 @@ test('download names are scoped and directory paths cover macOS/Linux and Window
   assert.match(exportDirectory(new Date('2026-12-03T14:05:00Z'), 'id'), /^AnnoToAI\/2026-12-\d\d_\d{9}-id$/);
   assert.equal(dirname('/tmp/AnnoToAI/session/shot.png'), '/tmp/AnnoToAI/session');
   assert.equal(dirname('C:\\Downloads\\session\\shot.png'), 'C:\\Downloads\\session');
-  assert.equal(isSaveRequest({ type: 'save', format: 'files', files: [{ name: '../shot.png', url: 'data:image/png;base64,eA==' }] }), false);
 });
