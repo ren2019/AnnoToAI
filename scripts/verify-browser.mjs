@@ -37,7 +37,11 @@ const spki = createHash('sha256').update(new X509Certificate(cert).publicKey.exp
 const server = createServer({ cert, key }, (request, response) => {
   response.setHeader('Content-Type', 'text/html; charset=utf-8');
   if (request.url === '/frame') return response.end('<title>Cross origin frame</title><button>Frame button</button>');
-  const page = { '/a': 'Page A', '/b': 'Page B', '/c': 'Page C' }[request.url] ?? 'AnnoToAI Fixture';
+  const titles = {
+    '/a': 'Page A', '/b': 'Page B', '/c': 'Page C', '/iframe': 'Frame host',
+    '/responsive': 'Responsive host', '/switch': 'Switch host',
+  };
+  const page = titles[request.url] ?? 'AnnoToAI Fixture';
   const paper = request.url === '/a' ? '#f5f8fc' : request.url === '/b' ? '#f6faf0' : 'white';
   response.end(`<!doctype html><html dir="ltr"><title>${page}</title>
     <style>[dir] button{background:none;border:0} body{margin:0;font:16px system-ui;background:${paper}} textarea,input{caret-color:transparent}
@@ -417,6 +421,15 @@ try {
     const copyText = () => deliver('复制文字');
     const choosePage = title => sidebar.getByRole('checkbox', { name: '选择 ' + title, exact: true });
     const pageGroup = title => sidebar.getByRole('group', { name: title, exact: true });
+    const selectOnly = async title => {
+      await showSidebar();
+      const labels = await sidebar.getByRole('checkbox', { checked: true }).evaluateAll(nodes =>
+        nodes.map(node => node.getAttribute('aria-label')));
+      for (const label of labels) {
+        if (label && label !== '选择 ' + title) await sidebar.getByRole('checkbox', { name: label, exact: true }).uncheck();
+      }
+      await choosePage(title).check();
+    };
     const confirmClear = async title => {
       await sidebar.getByRole('button', { name: '更多操作 ' + title, exact: true }).click();
       await sidebar.getByRole('button', { name: '清空该页标注', exact: true }).click();
@@ -942,34 +955,43 @@ try {
         await b.goto(origin + '/b');
         await b.evaluate(() => { document.body.style.background = 'rgb(217, 236, 205)'; });
 
-        await worker.evaluate(() => {
-          const original = chrome.tabs.captureVisibleTab;
-          globalThis.capturingB = false;
-          globalThis.restoreCapture = () => { chrome.tabs.captureVisibleTab = original; };
-          chrome.tabs.captureVisibleTab = async (windowId, options) => {
-            const [active] = await chrome.tabs.query({ active: true, windowId });
-            if (new URL(active.url).pathname === '/b') {
-              globalThis.capturingB = true;
-              await new Promise(resolve => setTimeout(resolve, 1000));
+        for (const navigation of ['document', 'spa']) {
+          await worker.evaluate(() => {
+            const original = chrome.tabs.captureVisibleTab;
+            globalThis.capturingB = false;
+            globalThis.restoreCapture = () => { chrome.tabs.captureVisibleTab = original; };
+            chrome.tabs.captureVisibleTab = async (windowId, options) => {
+              const [active] = await chrome.tabs.query({ active: true, windowId });
+              if (new URL(active.url).pathname === '/b') {
+                globalThis.capturingB = true;
+                await new Promise(resolve => setTimeout(resolve, 1000));
+              }
+              return original(windowId, options);
+            };
+          });
+          try {
+            await exportPages();
+            await poll(() => worker.evaluate(() => globalThis.capturingB));
+            if (navigation === 'document') await page.goto(origin + '/initiator-navigated');
+            else await page.evaluate(() => history.pushState({}, '', '/initiator-spa'));
+            await sidebar.getByText(/无法导出「Page A」.*跳转/).waitFor();
+            const [active] = await worker.evaluate(() => chrome.tabs.query({ active: true, currentWindow: true }));
+            assert.equal(active.url, page.url());
+            assert.equal((await readdir(base)).length, count);
+            if (navigation === 'spa') {
+              await hideSidebar();
+              await page.goto(origin + '/unrelated');
+              await showSidebar();
+              assert.equal(await sidebar.getByText(/无法导出「Page A」/).count(), 0);
             }
-            return original(windowId, options);
-          };
-        });
-        try {
-          await exportPages();
-          await poll(() => worker.evaluate(() => globalThis.capturingB));
-          await page.goto(origin + '/initiator-navigated');
-          await sidebar.getByText(/无法导出「Page A」.*跳转/).waitFor();
-          const [active] = await worker.evaluate(() => chrome.tabs.query({ active: true, currentWindow: true }));
-          assert.equal(active.url, page.url());
-          assert.equal((await readdir(base)).length, count);
-        } finally {
-          await worker.evaluate(() => globalThis.restoreCapture());
+          } finally {
+            await worker.evaluate(() => globalThis.restoreCapture());
+          }
+          await page.goto(origin + '/a');
+          await showSidebar();
+          assert.equal(await choosePage('Page A').isChecked(), true);
+          assert.equal(await choosePage('Page B').isChecked(), true);
         }
-        await page.goto(origin + '/a');
-        await showSidebar();
-        assert.equal(await choosePage('Page A').isChecked(), true);
-        assert.equal(await choosePage('Page B').isChecked(), true);
 
         const batch = async format => {
           const before = await readdir(base);
@@ -1085,6 +1107,7 @@ try {
         await button('编号').click();
         await move('iframe', true);
         await note('Only the frame');
+        await selectOnly('Frame host');
         await copyText();
         await host.getByText('已复制文字', { exact: true }).waitFor();
         await button('退出标注').click();
@@ -1164,6 +1187,7 @@ try {
         await button('编号').click();
         await move('.card', true);
         await note('125% anchored');
+        await selectOnly('Responsive host');
         await button('设置').click();
         await host.getByRole('radio', { name: 'ZIP' }).click();
         const pathSetting = host.getByRole('checkbox', { name: '另存后复制路径' });
@@ -1199,6 +1223,7 @@ try {
         await button('编号').click();
         await move('.card', true);
         await note('Interrupted capture');
+        await selectOnly('Switch host');
         const other = await context.newPage();
         await other.goto(origin + '/other', { waitUntil: 'domcontentloaded' });
         await page.bringToFront();
