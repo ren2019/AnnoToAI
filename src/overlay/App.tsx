@@ -1,6 +1,6 @@
 import { t } from '../shared/i18n';
 import { Button, Checkbox, Input, NativeSelect, RadioGroup, RadioGroupItem, Separator, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@magpie-ui/react';
-import { ArrowUpRight, Copy, Files, GripVertical, Info, List, Redo2, Ruler, Save, Scan, Settings2, Square, Type, Undo2, X } from 'lucide-react';
+import { ArrowUpRight, Copy, Files, GripVertical, Info, List, Pointer, Redo2, Ruler, Save, Settings2, Square, Type, Undo2, X } from 'lucide-react';
 import { useRef, useState, type ComponentProps, type PointerEvent } from 'react';
 
 import { homepage_url as repository, version } from '../../manifest.json';
@@ -18,7 +18,7 @@ function NumberIcon() {
 }
 
 const tools = [
-  { id: 'select', label: t('selectTool'), icon: Scan, tip: t('selectTip') },
+  { id: 'click', label: t('clickTool'), icon: Pointer, tip: t('clickTip') },
   { id: 'rect', label: t('rectTool'), icon: Square, tip: t('rectTip') },
   { id: 'arrow', label: t('arrowTool'), icon: ArrowUpRight, tip: t('arrowTip') },
   { id: 'callout', label: t('calloutTool'), icon: NumberIcon, tip: t('calloutTip') },

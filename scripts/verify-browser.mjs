@@ -160,6 +160,7 @@ try {
       const button = name => host.getByRole('button', { name, exact: true });
       const toolbar = host.getByRole('toolbar', { name: english ? 'AnnoToAI annotation tools' : 'AnnoToAI 標註工具' });
       await toolbar.waitFor();
+      await button(english ? 'Click' : '點擊').waitFor();
       const settings = button(english ? 'Settings' : '設定');
       await settings.click();
       await host.getByRole('combobox', { name: english ? 'Toolbar position' : '工具列位置' }).waitFor();
@@ -257,7 +258,7 @@ try {
     await inject();
     await host.getByRole('button', { name: '退出标注' }).waitFor();
     await page.bringToFront();
-    await host.getByRole('button', { name: '选择' }).focus();
+    await host.getByRole('button', { name: '编号' }).focus();
     await page.waitForFunction(() => {
       const shadow = document.querySelector('#annotoai')?.shadowRoot;
       return shadow && !shadow.querySelector('button[aria-label="复制本页"]')?.disabled;
@@ -316,7 +317,7 @@ try {
       await iconPath('light', 'active');
       assert.equal(await worker.evaluate(tabId => chrome.action.getTitle({ tabId }), tabId), 'AnnoToAI · 退出标注');
       const buttons = [
-        ['移动工具栏', '拖动手柄'], ['选择', '高亮元素'], ['矩形', '拖动框出'],
+        ['移动工具栏', '拖动手柄'], ['点击', '正常操作网页'], ['矩形', '拖动框出'],
         ['箭头', '从起点拖到'], ['编号', '添加编号'], ['文字', '添加说明'], ['关系', '测量关系'],
         ['撤销', '撤销上一步'], ['重做', '恢复撤销'], ['本页标注列表', '查看本页标注'],
         ['复制本页', '复制当前截图'], ['复制全部', '汇总各页标注'], ['另存', '保存本页截图'],
@@ -420,7 +421,10 @@ try {
     };
     await page.evaluate(() => scrollTo(0, 0));
     await inject();
-    await check('four tools, CSS reset, dark rendering, free point and double Escape', async () => {
+    await check('drawing, click-through, dark rendering, free point and double Escape', async () => {
+      await button('编号').click();
+      await move('iframe', true);
+      await button('取消').click();
       await draw('矩形', [20, 230], [400, 310]);
       await draw('箭头', [340, 330], [220, 250]);
       await button('编号').click();
@@ -430,18 +434,36 @@ try {
       await page.mouse.click(410, 180);
       await page.keyboard.up('Alt');
       await note('Free point');
-      await move('iframe', true);
-      await button('取消').click();
       await button('文字').click();
-      await page.mouse.click(25, 220);
+      await page.mouse.click(570, 340);
       await note('Readable text');
       await page.emulateMedia({ colorScheme: 'dark' });
       await page.evaluate(() => { document.body.style.background = '#202128'; });
       await page.screenshot({ path: resolve(out, 'annotations.png') });
-      const ink = await canvas.evaluate(c => [...c.getContext('2d').getImageData(20 * devicePixelRatio, 230 * devicePixelRatio, 5, 1).data].some(Boolean));
-      assert.equal(ink, true);
+      const ink = () => canvas.evaluate(c => [...c.getContext('2d').getImageData(20 * devicePixelRatio, 230 * devicePixelRatio, 5, 1).data]);
+      const drawn = await ink();
+      assert.ok(drawn.some(Boolean));
+
+      const clickTool = button('点击');
+      assert.equal(await clickTool.locator('svg.lucide-pointer').count(), 1);
+      await clickTool.click();
+      assert.equal(await clickTool.getAttribute('aria-pressed'), 'true');
+      await button('设置').click();
+      await page.getByRole('button', { name: 'Host button' }).click();
+      await page.getByRole('button', { name: 'Clicked' }).waitFor();
+      await host.getByRole('region', { name: '设置' }).waitFor({ state: 'hidden' });
+      const input = page.getByRole('textbox', { name: 'Host input' });
+      await input.click();
+      await input.pressSequentially('can still type');
+      assert.equal(await input.inputValue(), 'can still type');
+      assert.deepEqual(await ink(), drawn);
+
+      await button('文字').click();
+      await page.mouse.click(620, 420);
+      await host.getByRole('textbox').waitFor();
+      await button('取消').click();
       await pressEscape();
-      await host.locator('button[aria-label="选择"][aria-pressed="true"]').waitFor();
+      await host.locator('button[aria-label="编号"][aria-pressed="true"]').waitFor();
       await pressEscape();
       await host.waitFor({ state: 'detached' });
     });
@@ -535,7 +557,7 @@ try {
         await button('文字').click();
         await page.mouse.click(310, 390);
         await note('Before edit');
-        await button('选择').click();
+        await button('编号').click();
         await page.mouse.dblclick(330, 390);
         await note('Edited note');
         await page.mouse.move(330, 390);
@@ -696,7 +718,7 @@ try {
         await pressEscape();
         assert.equal(await button('关系').getAttribute('aria-pressed'), 'true');
         await pressEscape();
-        await host.locator('button[aria-label="选择"][aria-pressed="true"]').waitFor();
+        await host.locator('button[aria-label="编号"][aria-pressed="true"]').waitFor();
         await button('关系').click();
         await move('#card-a', true);
         const tab = await worker.evaluate(async url => (await chrome.tabs.query({ url }))[0].id, page.url());
@@ -889,8 +911,9 @@ try {
         await button('本页标注列表').click();
         await button('采集本页截图').click();
         await host.getByText('已采集本页截图', { exact: true }).waitFor();
-        await button('选择').click();
-        await page.mouse.dblclick(60, 150);
+        await button('文字').click();
+        const card = await page.locator('.card').first().boundingBox();
+        await page.mouse.dblclick(card.x + 10, card.y - 19);
         await note('Second page revised');
         await button('本页标注列表').click();
         await button('另存全部').click();
@@ -1000,7 +1023,7 @@ try {
         await button('文字').click();
         await page.mouse.click(70, 420);
         await note('First revision');
-        await button('选择').click();
+        await button('编号').click();
         await page.mouse.dblclick(90, 420);
         await note('Latest revision');
         await button('设置').click();
@@ -1124,19 +1147,20 @@ try {
       });
       assert.deepEqual(errors, []);
     });
-    await check('element previews, circled numbering, expandable count and movable toolbar', async () => {
+    await check('shared note editing, numbered screenshot labels, element previews and movable toolbar', async () => {
       await button('退出标注').click();
       await host.waitFor({ state: 'detached' });
       await page.goto(origin + '/tool-feedback');
       await inject();
       const card = await page.locator('.card').first().boundingBox();
-      const alpha = (x, y) => canvas.evaluate((c, point) => {
+      const pixel = (x, y) => canvas.evaluate((c, point) => {
         const r = c.getBoundingClientRect();
-        return c.getContext('2d').getImageData(
+        return [...c.getContext('2d').getImageData(
           Math.floor((point.x - r.x) * c.width / r.width), Math.floor((point.y - r.y) * c.height / r.height), 1, 1,
-        ).data[3];
+        ).data];
       }, { x, y });
-      for (const tool of ['选择', '编号', '文字']) {
+      const alpha = async (x, y) => (await pixel(x, y))[3];
+      for (const tool of ['编号', '文字']) {
         await button(tool).click();
         await move('.card');
         await poll(async () => (await alpha(card.x + 10, card.y + 10)) > 0);
@@ -1149,12 +1173,26 @@ try {
       await poll(async () => (await alpha(card.x, card.y + 10)) > 200);
       assert.equal(await alpha(card.x + 10, card.y + 10), 0);
       assert.equal(await button('编号').innerText(), '1');
+      const labelPoint = [card.x + 6, card.y - 19];
+      assert.deepEqual(await pixel(...labelPoint), [165, 31, 50, 255]);
+      await button('编号').click();
+      await move('.card', true);
+      await note('Numbered note');
+      await poll(async () => (await pixel(...labelPoint))[0] === 255);
+
+      await button('文字').click();
+      await page.mouse.click(...labelPoint);
+      assert.equal(await host.getByRole('textbox').count(), 0);
+      await page.mouse.dblclick(...labelPoint);
+      assert.equal(await host.getByRole('textbox').inputValue(), 'Numbered note');
+      await note('Edited numbered note');
+      assert.deepEqual(await pixel(...labelPoint), [255, 255, 255, 255]);
 
       const toolbar = host.getByRole('toolbar');
       const count = button('本页标注列表');
       const list = host.getByRole('region', { name: '本页标注列表' });
       const position = host.getByRole('combobox', { name: '工具栏位置' });
-      assert.equal(await count.innerText(), '1');
+      assert.equal(await count.innerText(), '2');
       assert.equal(await count.locator('svg.lucide-list').count(), 1);
       const countBounds = await count.boundingBox();
       const copyBounds = await button('复制本页').boundingBox();
@@ -1162,6 +1200,10 @@ try {
       assert.equal(countBounds.y + countBounds.height / 2, copyBounds.y + copyBounds.height / 2);
       await count.click();
       assert.equal(await count.getAttribute('aria-expanded'), 'true');
+      assert.equal(await list.locator('.annotation-row').filter({ hasText: 'Edited numbered note' }).locator('.list-number').innerText(), '1');
+      assert.equal(await list.locator('.annotation-row').filter({ hasText: 'Anchored text' }).locator('.list-number').count(), 0);
+      await button('删除 Edited numbered note').click();
+      await poll(async () => (await pixel(...labelPoint))[0] === 165);
       assert.ok((await list.boundingBox()).y < (await toolbar.boundingBox()).y);
       await page.screenshot({ path: resolve(out, 'toolbar-bottom-list.png') });
 

@@ -1,5 +1,5 @@
 import { t } from '../shared/i18n';
-import { bounds, contains, isNote, numbered, shift, type Annotation, type Point, type Rect, type Pair } from '../shared/annotations';
+import { bounds, contains, isNote, noteLabelRect, numbered, shift, type Annotation, type Point, type Rect, type Pair } from '../shared/annotations';
 
 import { drawFirst, drawPair, pairBounds, pairLabel, pairTitle } from './pair-ink';
 import { maxPixelBytes } from '../shared/capture';
@@ -95,22 +95,35 @@ export function label(ctx: CanvasRenderingContext2D, at: Point, text: string, nu
 }
 
 export function noteAt(item: Extract<Annotation, { at: Point }>): Point {
-  if (item.type === 'callout' && item.target) {
-    const { x, y } = item.target.rect;
-    const half = labelHeight / 2;
-    return shift({ x, y: y - labelHeight - 2 < scrollY ? y + half + 2 : y - half - 2 }, item.offset ?? { x: 0, y: 0 });
-  }
-  return item.at;
+  const rect = noteLabelRect(item);
+  if (!rect) return item.at;
+  const { x, y } = rect;
+  const half = labelHeight / 2;
+  return shift({ x, y: y - labelHeight - 2 < scrollY ? y + half + 2 : y - half - 2 }, item.offset ?? { x: 0, y: 0 });
 }
 
 export function boundsOf(item: Annotation): Rect {
   if (item.type === 'pair') return pairBounds(item);
-  if (isNote(item)) return item.type === 'callout' && item.target ? item.target.rect : { ...item.at, w: 0, h: 0 };
+  if (isNote(item)) return noteLabelRect(item) ?? { ...item.at, w: 0, h: 0 };
   return bounds(item.from, item.to);
 }
 
 function labelBounds(ctx: CanvasRenderingContext2D, at: Point, text: string, number?: number): Rect {
   return { x: at.x, y: at.y - labelHeight / 2, w: labelWidth(ctx, text, number), h: labelHeight };
+}
+
+const hitPadding = 7;
+
+function hitsOutline(rect: Rect, point: Point) {
+  return contains(rect, point, hitPadding) && !contains(rect, point, -hitPadding);
+}
+
+function hitsArrow(from: Point, to: Point, point: Point) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const fraction = ((point.x - from.x) * dx + (point.y - from.y) * dy) / (dx ** 2 + dy ** 2 || 1);
+  const along = Math.max(0, Math.min(1, fraction));
+  return Math.hypot(point.x - (from.x + along * dx), point.y - (from.y + along * dy)) <= hitPadding;
 }
 
 export function hit(ctx: CanvasRenderingContext2D, items: Annotation[], point: Point) {
@@ -122,12 +135,13 @@ export function hit(ctx: CanvasRenderingContext2D, items: Annotation[], point: P
       const width = labelWidth(ctx, text, n);
       const at = pairLabel(item, width);
       return contains(labelBounds(ctx, at, text, n), point, 4)
-        || contains(item.a.rect, point, 5) || contains(item.b.rect, point, 5);
+        || hitsOutline(item.a.rect, point) || hitsOutline(item.b.rect, point);
     }
     if (isNote(item)) {
-      if (contains(labelBounds(ctx, noteAt(item), item.note, numbers.get(item.id) ?? undefined), point, 3)) return true;
+      return contains(labelBounds(ctx, noteAt(item), item.note, numbers.get(item.id) ?? undefined), point, 3)
+        || (item.target !== null && hitsOutline(item.target.rect, point));
     }
-    return contains(boundsOf(item), point, 7);
+    return item.type === 'arrow' ? hitsArrow(item.from, item.to, point) : hitsOutline(boundsOf(item), point);
   });
 }
 
@@ -186,7 +200,7 @@ export function makeCanvas(shadow: ShadowRoot) {
         arrow(ctx, item.from, item.to);
       }
       if (item.id === selected) {
-        const r = isNote(item) && (item.type === 'text' || !item.target)
+        const r = isNote(item) && !noteLabelRect(item)
           ? labelBounds(ctx, noteAt(item), item.note, n)
           : boundsOf(item);
         ctx.save();

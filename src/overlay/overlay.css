@@ -4,6 +4,7 @@
   pointer-events: auto;
   touch-action: pan-y;
 }
+.ink.click-through { pointer-events: none; }
 .ui {
   --action-accent: #e8404a;
   color: var(--foreground);
