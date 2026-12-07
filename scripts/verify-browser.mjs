@@ -22,7 +22,7 @@ await mkdir(resolve(profile, 'Default'));
 await writeFile(resolve(profile, 'Default/Preferences'), JSON.stringify({
   download: { default_directory: downloads, prompt_for_download: false },
 }));
-const dist = resolve('dist');
+const dist = resolve(process.env.ANNOTOAI_DIST || 'dist');
 const headed = process.env.ANNOTOAI_HEADED === '1' || process.env.ANNOTOAI_NATIVE === '1';
 const native = process.env.ANNOTOAI_NATIVE === '1';
 const locale = process.env.ANNOTOAI_LOCALE || 'zh-CN';
@@ -37,7 +37,7 @@ const spki = createHash('sha256').update(new X509Certificate(cert).publicKey.exp
 const server = createServer({ cert, key }, (request, response) => {
   response.setHeader('Content-Type', 'text/html; charset=utf-8');
   if (request.url === '/frame') return response.end('<title>Cross origin frame</title><button>Frame button</button>');
-  const page = request.url === '/a' ? 'Page A' : request.url === '/b' ? 'Page B' : 'AnnoToAI Fixture';
+  const page = { '/a': 'Page A', '/b': 'Page B', '/c': 'Page C' }[request.url] ?? 'AnnoToAI Fixture';
   const paper = request.url === '/a' ? '#f5f8fc' : request.url === '/b' ? '#f6faf0' : 'white';
   response.end(`<!doctype html><html dir="ltr"><title>${page}</title>
     <style>[dir] button{background:none;border:0} body{margin:0;font:16px system-ui;background:${paper}} textarea,input{caret-color:transparent}
@@ -139,14 +139,15 @@ try {
   page.on('pageerror', error => { errors.push(error.message); console.error('Page error:', error.message); });
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
   let host = page.locator('#annotoai');
-  const inject = () => worker.evaluate(async url => {
+  const inject = (target = page) => worker.evaluate(async url => {
     const [tab] = await chrome.tabs.query({ url });
     try {
-      await chrome.tabs.sendMessage(tab.id, { type: 'toggle' }, { frameId: 0 });
+      await chrome.tabs.sendMessage(tab.id, { type: 'activate' }, { frameId: 0 });
     } catch {
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+      await chrome.tabs.sendMessage(tab.id, { type: 'activate' }, { frameId: 0 });
     }
-  }, page.url());
+  }, target.url());
   const nativeAction = () => promisify(execFile)('swift', ['scripts/browser-action.swift', String(chrome.pid)], { timeout: 20000 });
   const nativeShortcut = () => promisify(execFile)('osascript', ['scripts/browser-shortcut.applescript', String(chrome.pid)], { timeout: 10000 });
   const pressEscape = () => page.keyboard.press('Escape');
@@ -178,7 +179,8 @@ try {
       await page.mouse.click(card.x + card.width / 2, card.y + card.height / 2);
       await host.getByRole('textbox', { name: english ? 'Note (optional)' : '備註（可選）' }).fill('Example note');
       await button(english ? 'Confirm' : '確認').click();
-      await button(english ? 'Save as' : '另存').click();
+      await button(english ? 'Annotations' : '本頁標註列表').click();
+      await button(english ? 'Export with screenshots' : '匯出圖文').click();
       await host.getByText(english ? 'Separate files saved' : '已另存散檔案', { exact: true }).waitFor();
       const [saved] = await readdir(resolve(downloads, 'AnnoToAI'));
       const text = await readFile(resolve(downloads, 'AnnoToAI', saved, 'changes.md'), 'utf8');
@@ -259,10 +261,6 @@ try {
     await host.getByRole('button', { name: '退出标注' }).waitFor();
     await page.bringToFront();
     await host.getByRole('button', { name: '编号' }).focus();
-    await page.waitForFunction(() => {
-      const shadow = document.querySelector('#annotoai')?.shadowRoot;
-      return shadow && !shadow.querySelector('button[aria-label="复制本页"]')?.disabled;
-    });
     await pressEscape();
     await host.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'Host button' }).click();
@@ -319,9 +317,8 @@ try {
       const buttons = [
         ['移动工具栏', '拖动手柄'], ['点击', '正常操作网页'], ['矩形', '拖动框出'],
         ['箭头', '从起点拖到'], ['编号', '添加编号'], ['文字', '添加说明'], ['关系', '测量关系'],
-        ['撤销', '撤销上一步'], ['重做', '恢复撤销'], ['本页标注列表', '查看本页标注'],
-        ['复制本页', '复制当前截图'], ['复制全部', '汇总各页标注'], ['另存', '保存本页截图'],
-        ['设置', '调整工具栏位置'], ['关于 AnnoToAI', '关于 AnnoToAI'], ['退出标注', '草稿保留'],
+        ['撤销', '撤销上一步'], ['重做', '恢复撤销'], ['本页标注列表', '打开标注侧栏'],
+        ['设置', '调整工具栏位置'], ['收起工具栏', '收起工具栏'], ['关于 AnnoToAI', '关于 AnnoToAI'], ['退出标注', '草稿保留'],
       ];
       assert.deepEqual(await toolbar.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))),
         buttons.map(([name]) => name));
@@ -403,6 +400,28 @@ try {
   if (process.env.ANNOTOAI_STAGE !== '01') {
     const button = name => host.getByRole('button', { name, exact: true });
     const canvas = host.locator('canvas');
+    const sidebar = host.getByRole('complementary', { name: '标注侧栏' });
+    const showSidebar = async () => {
+      if (!(await sidebar.isVisible())) await button('本页标注列表').click();
+      await sidebar.waitFor();
+    };
+    const hideSidebar = async () => {
+      if (await sidebar.isVisible()) await button('本页标注列表').click();
+      await sidebar.waitFor({ state: 'hidden' });
+    };
+    const deliver = async name => {
+      await showSidebar();
+      await sidebar.getByRole('button', { name, exact: true }).click();
+    };
+    const exportPages = () => deliver('导出图文');
+    const copyText = () => deliver('复制文字');
+    const choosePage = title => sidebar.getByRole('checkbox', { name: '选择 ' + title, exact: true });
+    const pageGroup = title => sidebar.getByRole('group', { name: title, exact: true });
+    const confirmClear = async title => {
+      await sidebar.getByRole('button', { name: '更多操作 ' + title, exact: true }).click();
+      await sidebar.getByRole('button', { name: '清空该页标注', exact: true }).click();
+      await sidebar.getByRole('button', { name: '确认清空', exact: true }).click();
+    };
     const move = async (selector, click = false) => {
       const r = await page.locator(selector).first().boundingBox();
       await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
@@ -476,33 +495,30 @@ try {
         return await page.evaluate(() => window.paste);
     };
     if (process.env.ANNOTOAI_STAGE !== '02') {
-      await check('real ClipboardItem paste contains viewport PNG and Markdown after a five-second delay', async () => {
+      await check('single-page copy pastes only text and never captures or downloads', async () => {
         await inject();
         await worker.evaluate(() => {
           const original = chrome.tabs.captureVisibleTab;
+          globalThis.copyCaptures = 0;
           globalThis.restoreCapture = () => { chrome.tabs.captureVisibleTab = original; };
-          chrome.tabs.captureVisibleTab = async (...args) => {
-            await new Promise(resolve => setTimeout(resolve, 5000));
-            return await original(...args);
-          };
+          chrome.tabs.captureVisibleTab = (...args) => { globalThis.copyCaptures++; return original(...args); };
         });
-        const start = performance.now();
-        await button('复制本页').click();
-        await host.getByText('已复制图片和文字').waitFor({ timeout: 12000 });
-        await worker.evaluate(() => globalThis.restoreCapture());
-        const elapsedMs = Math.round(performance.now() - start);
-        await button('退出标注').click();
-        const payload = await paste();
-        const image = Buffer.from(payload.find(item => item.type === 'image/png').bytes);
-        const text = payload.find(item => item.type === 'text/plain').text;
-        assert.match(text, /① Move the first card[\s\S]*选择器: .*nth-of-type\(1\)[\s\S]*② Free point/);
-        assert.match(text, /Readable text/);
-        const png = PNG.sync.read(image);
-        assert.ok(png.width > 0 && png.height < 1600);
-        assert.ok(png.data.some((value, i, data) => i % 4 === 0 && value > 220 && data[i + 1] < 90 && data[i + 2] < 100));
-        await writeFile(resolve(out, 'pasted.png'), image);
-        await writeFile(resolve(out, 'pasted.md'), text);
-        return { elapsedMs, width: png.width, height: png.height, pngBytes: image.length, textBytes: Buffer.byteLength(text) };
+        try {
+          await copyText();
+          await host.getByText('已复制文字', { exact: true }).waitFor();
+          await button('退出标注').click();
+          const payload = await paste();
+          assert.deepEqual(payload.map(item => item.type), ['text/plain']);
+          const [{ text }] = payload;
+          assert.match(text, /① Move the first card[\s\S]*选择器: .*nth-of-type\(1\)[\s\S]*② Free point/);
+          assert.match(text, /Readable text/);
+          assert.equal(await worker.evaluate(() => globalThis.copyCaptures), 0);
+          assert.deepEqual(await readdir(downloads), []);
+          await writeFile(resolve(out, 'pasted.md'), text);
+          return { types: payload.map(item => item.type), textBytes: Buffer.byteLength(text) };
+        } finally {
+          await worker.evaluate(() => globalThis.restoreCapture());
+        }
       });
     }
     if (!['02', '03'].includes(process.env.ANNOTOAI_STAGE)) {
@@ -510,7 +526,7 @@ try {
         await inject();
         const base = resolve(downloads, 'AnnoToAI');
         const start = performance.now();
-        await button('另存').click();
+        await exportPages();
         await host.getByText('已另存散文件').waitFor({ timeout: 12000 });
         const looseMs = Math.round(performance.now() - start);
         const [loose] = await readdir(base);
@@ -524,7 +540,7 @@ try {
         await host.getByRole('radio', { name: 'ZIP' }).click();
         await pressEscape();
         const zipStart = performance.now();
-        await button('另存').click();
+        await exportPages();
         await host.getByText('已另存 ZIP').waitFor({ timeout: 12000 });
         const zipMs = Math.round(performance.now() - zipStart);
         const zipped = (await readdir(base)).find(name => name !== loose);
@@ -548,12 +564,10 @@ try {
       await check('edit text, move, delete, undo, redo, panel exclusivity and theme-aware toolbar count', async () => {
         await page.evaluate(() => scrollTo(0, 0));
         await button('设置').click();
-        await button('本页标注列表').click();
-        await host.getByRole('region', { name: '本页标注列表' }).waitFor();
-        if (!['05', '06', '07'].includes(process.env.ANNOTOAI_STAGE)) await button('清空本页').click();
-        assert.equal(await host.getByRole('region', { name: '设置' }).count(), 0);
-        await page.mouse.click(580, 360);
-        await host.getByRole('region', { name: '本页标注列表' }).waitFor({ state: 'detached' });
+        await showSidebar();
+        if (!['05', '06', '07'].includes(process.env.ANNOTOAI_STAGE)) await confirmClear('AnnoToAI Fixture');
+        if (await host.getByRole('region', { name: '设置' }).isVisible()) await pressEscape();
+        await hideSidebar();
         await button('文字').click();
         await page.mouse.click(310, 390);
         await note('Before edit');
@@ -569,11 +583,11 @@ try {
         await button('取消').click();
         await page.keyboard.press('Delete');
         await button('本页标注列表').click();
-        await host.getByText('本页还没有标注。').waitFor();
+        await sidebar.getByText('本页还没有标注。', { exact: true }).waitFor();
         await button('撤销').click();
         await host.getByText('Edited note', { exact: false }).first().waitFor();
         await button('重做').click();
-        await host.getByText('本页还没有标注。').waitFor();
+        await sidebar.getByText('本页还没有标注。', { exact: true }).waitFor();
         await button('撤销').click();
         const tabId = await worker.evaluate(async url => {
           const [tab] = await chrome.tabs.query({ url });
@@ -600,42 +614,19 @@ try {
           await host.waitFor({ state: 'detached' });
           await verifyTheme(false, null);
           await inject();
-          await button('复制本页').waitFor();
+          await button('本页标注列表').waitFor();
         } finally {
           await page.emulateMedia({ colorScheme: null });
         }
       });
     }
     if (!['02', '03', '04', '05'].includes(process.env.ANNOTOAI_STAGE)) {
-      const isolated = (func, args = []) => worker.evaluate(async ({ url, code, args }) => {
-        const [tab] = await chrome.tabs.query({ url });
-        const [result] = await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: (code, args) => globalThis[code](...args), args: [code, args],
-        });
-        return result?.result;
-      }, { url: page.url(), code: func, args });
-      await check('clipboard denial falls back to PNG download and a second real text paste', async () => {
-        const tab = await worker.evaluate(async url => (await chrome.tabs.query({ url }))[0].id, page.url());
-        await worker.evaluate(async tabId => {
-          await chrome.scripting.executeScript({ target: { tabId }, func: () => {
-            globalThis.restoreClipboard = () => { delete navigator.clipboard.write; };
-            navigator.clipboard.write = () => Promise.reject(new DOMException('Simulated image denial', 'NotAllowedError'));
-          }});
-        }, tab);
-        await button('复制本页').click();
-        await host.getByText('图文复制失败，截图已下载。', { exact: false }).waitFor();
-        await isolated('restoreClipboard');
-        await button('复制文字').click();
-        await host.getByText('已复制文字', { exact: true }).waitFor();
-        await button('退出标注').click();
-        const result = await paste();
-        assert.match(result.find(item => item.type === 'text/plain').text, /Edited note/);
-        assert.equal(result.some(item => item.type === 'image/png'), false);
-      });
       await check('1440×900 DPR 2 high-image fixture fits the PNG budget and oversized headers fail safely', async () => {
         await page.goto(origin + '/picture');
         await inject();
+        await button('编号').click();
+        await move('.card', true);
+        await note('Budget screenshot');
         await page.evaluate(() => {
           const raster = document.createElement('canvas');
           raster.width = 1440;
@@ -670,7 +661,7 @@ try {
             return capture;
           };
         });
-        await button('另存').click();
+        await exportPages();
         await host.getByText('已另存 ZIP').waitFor({ timeout: 15000 });
         const raw = await worker.evaluate(() => { globalThis.restoreCapture(); return globalThis.captureProbe; });
         const folder = resolve(downloads, 'AnnoToAI');
@@ -693,7 +684,7 @@ try {
           view.setUint32(20, 5001);
           chrome.tabs.captureVisibleTab = async () => 'data:image/png;base64,' + btoa(String.fromCharCode(...new Uint8Array(header)));
         });
-        await button('另存').click();
+        await exportPages();
         await host.getByText('截图像素内存预计超过 100 MB', { exact: false }).waitFor();
         await worker.evaluate(() => globalThis.restoreCapture());
         assert.equal((await readdir(folder)).length, dirs);
@@ -745,7 +736,7 @@ try {
         await move('#card-b', true);
         await note('Keep this card');
         const saveJSON = async () => {
-          await button('另存').click();
+          await exportPages();
           await host.getByText('已另存 ZIP').waitFor();
           const base = resolve(downloads, 'AnnoToAI');
           const folder = (await readdir(base)).sort().at(-1);
@@ -759,7 +750,7 @@ try {
         const stale = await saveJSON();
         assert.equal(stale.items[0].relation.stale, true);
         assert.deepEqual(stale.items[0].a.rect, normal.items[0].a.rect);
-        await button('本页标注列表').click();
+        await showSidebar();
         await button('删除 Reduce the card gap').click();
         assert.equal(await host.locator('.list-number').first().innerText(), '1');
         await button('退出标注').click();
@@ -767,66 +758,71 @@ try {
       });
     }
     if (!['02', '03', '04', '05', '06', '07'].includes(process.env.ANNOTOAI_STAGE)) {
-      await check('active navigation resumes, URL drafts restore, and copy-all pastes one current-page PNG', async () => {
+      await check('navigation preserves URL drafts and copies only selected text, including a closed page', async () => {
         await worker.evaluate(() => chrome.storage.local.get(null).then(data => chrome.storage.local.remove(Object.keys(data).filter(key => key.startsWith('draft:')))));
         await page.goto(origin + '/a');
         await inject();
-        await button('编号').click();
-        await move('.card', true);
-        await note('First page draft');
-        await page.goto(origin + '/b');
-        await button('编号').click();
-        await move('.card', true);
-        await note('Second page draft');
+        for (const [path, value] of [['/a', 'First page draft'], ['/b', 'Second page draft'], ['/c', 'Unselected third draft']]) {
+          if (!page.url().endsWith(path)) await page.goto(origin + path);
+          await button('编号').click();
+          await move('.card', true);
+          await note(value);
+        }
         await page.evaluate(() => history.pushState({}, '', '/virtual'));
-        await button('本页标注列表').click();
-        await host.getByText('本页还没有标注。').waitFor();
+        await showSidebar();
+        await choosePage('Page C').waitFor();
+        await sidebar.getByText('本页还没有标注。', { exact: true }).waitFor();
+        assert.equal(await choosePage('Page A').isChecked(), false);
+        assert.equal(await button('复制文字').isEnabled(), false);
         await page.evaluate(() => history.back());
-        await button('本页标注列表').click();
-        await host.getByText('Second page draft', { exact: false }).first().waitFor();
+        await showSidebar();
+        await pageGroup('Page C').getByRole('button', { name: 'Unselected third draft', exact: true }).waitFor();
         await page.goto(origin + '/a');
-        await button('本页标注列表').click();
-        await host.getByText('First page draft', { exact: false }).first().waitFor();
-        await pressEscape();
+        await showSidebar();
+        await pageGroup('Page A').getByRole('button', { name: 'First page draft', exact: true }).waitFor();
+        assert.equal(await choosePage('Page A').isChecked(), true);
+        await choosePage('Page B').check();
+        await page.goto(origin + '/drafts-only');
+        await showSidebar();
+        await sidebar.getByText('本页还没有标注。', { exact: true }).waitFor();
+        assert.equal(await choosePage('Page A').isChecked(), true);
+        assert.equal(await choosePage('Page B').isChecked(), true);
+        assert.equal(await choosePage('Page C').isChecked(), false);
+        await page.goto(origin + '/a');
+        await showSidebar();
         const inactive = await context.newPage();
         await inactive.goto(origin + '/untouched', { waitUntil: 'domcontentloaded' });
         assert.equal(await inactive.locator('#annotoai').count(), 0);
         await inactive.close();
         await page.bringToFront();
-        await worker.evaluate(() => {
-          const original = chrome.tabs.captureVisibleTab;
-          globalThis.copyCaptures = 0;
-          globalThis.restoreCapture = () => { chrome.tabs.captureVisibleTab = original; };
-          chrome.tabs.captureVisibleTab = (...args) => { globalThis.copyCaptures++; return original(...args); };
-        });
-        await button('复制全部').click();
-        await host.getByText('已复制图片和文字').waitFor();
-        const calls = await worker.evaluate(() => { globalThis.restoreCapture(); return globalThis.copyCaptures; });
-        assert.equal(calls, 1);
+        await copyText();
+        await host.getByText('已复制文字', { exact: true }).waitFor();
         await button('退出标注').click();
-        const items = await paste();
-        assert.equal(items.filter(item => item.type === 'image/png').length, 1);
-        const text = items.find(item => item.type === 'text/plain').text;
-        assert.match(text, /## 1\.[\s\S]*① First page draft[\s\S]*## 2\.[\s\S]*① Second page draft/);
-        assert.match(text, /其余页面的截图需逐页/);
-        assert.ok(text.includes(`随附截图来自 ${origin}/a`));
+        const payload = await paste();
+        assert.deepEqual(payload.map(item => item.type), ['text/plain']);
+        const [{ text }] = payload;
+        assert.match(text, /① First page draft/);
+        assert.match(text, /① Second page draft/);
+        assert.doesNotMatch(text, /Unselected third draft|随附截图|其余页面的截图/);
         const urls = await worker.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).filter(key => key.startsWith('draft:')));
-        assert.equal(urls.length, 2);
-        await writeFile(resolve(out, 'copy-all.md'), text);
-        return { drafts: urls.length, captures: calls, pastedBytes: Buffer.byteLength(text) };
+        assert.equal(urls.length, 3);
+        await writeFile(resolve(out, 'copy-selected.md'), text);
+        return { drafts: urls.length, copiedPages: 2, textBytes: Buffer.byteLength(text) };
       });
     }
     if (!['02', '03', '04', '05', '06', '07', '08'].includes(process.env.ANNOTOAI_STAGE)) {
       await check('paths paste as absolute on-disk directory and ZIP filename after completion', async () => {
         await page.goto(origin + '/a');
         await inject();
+        await showSidebar();
+        if (await choosePage('Page B').isChecked()) await choosePage('Page B').uncheck();
         await button('设置').click();
         await host.getByRole('checkbox', { name: '另存后复制路径' }).check();
         const paths = [];
         for (const [radio, suffix] of [['散文件', '/changes.json'], ['ZIP', '']]) {
           await host.getByRole('radio', { name: radio }).click();
           await pressEscape();
-          await button('另存').click();
+          await exportPages();
           await host.getByText('已复制绝对路径', { exact: false }).waitFor({ timeout: 12000 });
           await button('退出标注').click();
           const data = await paste();
@@ -856,16 +852,16 @@ try {
         const active = () => worker.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0].url);
         await page.bringToFront();
         const pagesBefore = context.pages().length;
-        await button('复制本页').click();
-        await host.getByText('已复制图片和文字').waitFor();
+        await copyText();
+        await host.getByText('已复制文字').waitFor();
         assert.equal(await active(), page.url());
         assert.equal(context.pages().length, pagesBefore);
         await pickAction('tab', origin + '/receiver', '标签页 URL 或匹配模式');
-        await button('复制本页').click();
+        await copyText();
         await poll(async () => await active() === other.url());
         await pickAction('scheme', 'annotoai-test-no-handler://verify', 'App 协议地址');
-        await button('复制本页').click();
-        await host.getByText('已复制图片和文字').waitFor();
+        await copyText();
+        await host.getByText('已复制文字').waitFor();
         assert.equal(await active(), page.url());
         assert.equal(context.pages().length, pagesBefore);
         await pickAction('shortcuts', 'shortcuts://run-shortcut?name=AnnoToAI%20Fixture', '快捷指令 URL');
@@ -881,7 +877,7 @@ try {
             return original(id, change);
           };
         });
-        await button('复制本页').click();
+        await copyText();
         const requested = await poll(() => worker.evaluate(() => globalThis.requestedShortcut));
         await worker.evaluate(() => globalThis.restoreTabs());
         assert.equal(requested, 'shortcuts://run-shortcut?name=AnnoToAI%20Fixture');
@@ -892,84 +888,177 @@ try {
       });
     }
     if (!['02', '03', '04', '05', '06', '07', '08', '09'].includes(process.env.ANNOTOAI_STAGE)) {
-      await check('multi-page save lists missing and outdated shots, then preserves the same four entries in files and ZIP', async () => {
+      await check('selected pages export fresh annotated screenshots and a closed page blocks all output', async () => {
+        const b = await context.newPage();
+        await b.goto(origin + '/b');
+        await inject(b);
+        const bHost = b.locator('#annotoai');
+        await bHost.getByRole('button', { name: '文字', exact: true }).click();
+        const card = await b.locator('.card').first().boundingBox();
+        await b.mouse.dblclick(card.x + 10, card.y - 19);
+        await bHost.getByRole('textbox').fill('Second page revised');
+        await bHost.getByRole('button', { name: '确认', exact: true }).click();
+        await bHost.getByRole('button', { name: '退出标注', exact: true }).click();
+        await bHost.waitFor({ state: 'detached' });
+        await b.evaluate(() => { document.body.style.background = 'rgb(217, 236, 205)'; });
+
         await page.goto(origin + '/a');
+        await page.bringToFront();
         await inject();
-        await button('本页标注列表').click();
+        await button('设置').click();
+        await host.getByRole('radio', { name: '散文件' }).click();
+        await pressEscape();
+        await showSidebar();
+        await choosePage('Page B').check();
+        await choosePage('Page C').check();
         const base = resolve(downloads, 'AnnoToAI');
         const count = (await readdir(base)).length;
-        await button('另存全部').click();
-        const missing = host.getByRole('region', { name: '待补拍页面' });
-        await missing.waitFor();
-        assert.equal(await missing.getByText('尚未采集', { exact: false }).count(), 2);
+        await exportPages();
+        const error = sidebar.getByText(/无法导出「Page C」.*请打开此页/);
+        await error.waitFor();
         assert.equal((await readdir(base)).length, count);
-        await pressEscape();
-        await button('本页标注列表').click();
-        await button('采集本页截图').click();
-        await host.getByText('已采集本页截图', { exact: true }).waitFor();
-        await page.goto(origin + '/b');
-        await button('本页标注列表').click();
-        await button('采集本页截图').click();
-        await host.getByText('已采集本页截图', { exact: true }).waitFor();
-        await button('文字').click();
-        const card = await page.locator('.card').first().boundingBox();
-        await page.mouse.dblclick(card.x + 10, card.y - 19);
-        await note('Second page revised');
-        await button('本页标注列表').click();
-        await button('另存全部').click();
-        await missing.waitFor();
-        assert.equal(await missing.getByRole('link', { name: 'Page B' }).count(), 1);
-        assert.equal(await missing.getByRole('link', { name: 'Page A' }).count(), 0);
-        assert.match(await missing.innerText(), /草稿已更新/);
-        assert.equal((await readdir(base)).length, count);
-        await page.screenshot({ path: resolve(out, 'needs-recapture.png') });
-        await pressEscape();
-        await button('本页标注列表').click();
-        await button('采集本页截图').click();
-        await host.getByText('已采集本页截图', { exact: true }).waitFor();
-        await button('设置').click();
-        await host.getByRole('checkbox', { name: '另存后复制路径' }).check();
-        const exported = [];
-        for (const [name, feedback] of [['散文件', '已另存散文件'], ['ZIP', '已另存 ZIP']]) {
-          await host.getByRole('radio', { name }).click();
-          await button('本页标注列表').click();
-          await button('另存全部').click();
-          await host.getByText(feedback + '，已复制绝对路径', { exact: true }).waitFor();
-          await button('退出标注').click();
-          const payload = await paste();
-          const path = payload.find(item => item.type === 'text/plain').text;
-          assert.ok(path.startsWith(base + '/'));
-          exported.push(path);
-          await inject();
-          await button('设置').click();
+        await page.screenshot({ path: resolve(out, 'export-closed-page.png') });
+        await choosePage('Page C').uncheck();
+
+        await worker.evaluate(() => {
+          const original = chrome.tabs.captureVisibleTab;
+          globalThis.captureStarted = false;
+          globalThis.restoreCapture = () => { chrome.tabs.captureVisibleTab = original; };
+          chrome.tabs.captureVisibleTab = async (...args) => {
+            globalThis.captureStarted = true;
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            return original(...args);
+          };
+        });
+        try {
+          await exportPages();
+          await poll(() => worker.evaluate(() => globalThis.captureStarted));
+          await b.goto(origin + '/b-navigated');
+          await sidebar.getByText(/Page B.*(跳转|变化|改变|关闭|取消)/).waitFor();
+          assert.equal((await readdir(base)).length, count);
+        } finally {
+          await worker.evaluate(() => globalThis.restoreCapture());
         }
-        const [loose, zip] = exported;
-        const names = (await readdir(loose)).sort();
-        assert.deepEqual(names, ['changes.json', 'changes.md', 'shot-01-a.png', 'shot-02-b.png']);
-        assert.match(execFileSync('unzip', ['-t', zip], { encoding: 'utf8' }), /No errors detected/);
-        assert.deepEqual(execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).trim().split('\n').sort(), names);
-        const contents = new Map();
-        for (const name of names) {
-          const files = await readFile(resolve(loose, name));
-          assert.ok(execFileSync('unzip', ['-p', zip, name], { maxBuffer: 2_100_000 }).equals(files), name);
-          contents.set(name, files);
+        await b.goto(origin + '/b');
+        await b.evaluate(() => { document.body.style.background = 'rgb(217, 236, 205)'; });
+
+        await worker.evaluate(() => {
+          const original = chrome.tabs.captureVisibleTab;
+          globalThis.capturingB = false;
+          globalThis.restoreCapture = () => { chrome.tabs.captureVisibleTab = original; };
+          chrome.tabs.captureVisibleTab = async (windowId, options) => {
+            const [active] = await chrome.tabs.query({ active: true, windowId });
+            if (new URL(active.url).pathname === '/b') {
+              globalThis.capturingB = true;
+              await new Promise(resolve => setTimeout(resolve, 1000));
+            }
+            return original(windowId, options);
+          };
+        });
+        try {
+          await exportPages();
+          await poll(() => worker.evaluate(() => globalThis.capturingB));
+          await page.goto(origin + '/initiator-navigated');
+          await sidebar.getByText(/无法导出「Page A」.*跳转/).waitFor();
+          const [active] = await worker.evaluate(() => chrome.tabs.query({ active: true, currentWindow: true }));
+          assert.equal(active.url, page.url());
+          assert.equal((await readdir(base)).length, count);
+        } finally {
+          await worker.evaluate(() => globalThis.restoreCapture());
         }
-        const data = JSON.parse(contents.get('changes.json'));
-        assert.deepEqual(data.pages.map(item => [item.page.title, item.image, item.items[0].n, item.items[0].note]), [
-          ['Page A', 'shot-01-a.png', 1, 'First page draft'], ['Page B', 'shot-02-b.png', 1, 'Second page revised'],
-        ]);
-        const text = contents.get('changes.md').toString();
-        assert.match(text, /## 1\. Page A[\s\S]*shot-01-a\.png[\s\S]*## 2\. Page B[\s\S]*shot-02-b\.png/);
-        const bg = name => {
-          const raster = PNG.sync.read(contents.get(name));
-          const index = (raster.width + raster.width - 50) * 4 + raster.width * 4 * 300;
-          return [...raster.data.subarray(index, index + 3)];
+        await page.goto(origin + '/a');
+        await showSidebar();
+        assert.equal(await choosePage('Page A').isChecked(), true);
+        assert.equal(await choosePage('Page B').isChecked(), true);
+
+        const batch = async format => {
+          const before = await readdir(base);
+          await exportPages();
+          const success = format === 'zip' ? '已另存 ZIP' : '已另存散文件';
+          const result = sidebar.getByRole('status').filter({ hasText: /已另存|无法导出/ });
+          await result.waitFor({ timeout: 15000 });
+          assert.equal(await result.innerText(), success);
+          const folders = (await readdir(base)).filter(folder => !before.includes(folder));
+          assert.equal(folders.length, 1);
+          const folder = resolve(base, folders[0]);
+          const zip = resolve(folder, 'pack.zip');
+          const names = (format === 'zip'
+            ? execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).trim().split('\n')
+            : await readdir(folder)).sort();
+          const read = name => format === 'zip'
+            ? execFileSync('unzip', ['-p', zip, name], { maxBuffer: 2_100_000 })
+            : readFile(resolve(folder, name));
+          return { folder, names, read };
         };
-        assert.deepEqual(bg('shot-01-a.png'), [245, 248, 252]);
-        assert.deepEqual(bg('shot-02-b.png'), [246, 250, 240]);
-        await page.screenshot({ path: resolve(out, 'multi-save.png') });
+        const verifyBundle = async (bundle, expectedB) => {
+          assert.equal(bundle.names.length, 4);
+          const metadata = JSON.parse(await bundle.read('changes.json'));
+          const byTitle = new Map(metadata.pages.map(item => [item.page.title, item]));
+          assert.deepEqual([...byTitle.keys()].sort(), ['Page A', 'Page B']);
+          const text = (await bundle.read('changes.md')).toString();
+          assert.match(text, /First page draft/);
+          assert.match(text, /Second page revised/);
+          assert.doesNotMatch(text, /Unselected third draft/);
+          for (const [title, background, note] of [
+            ['Page A', [245, 248, 252], 'First page draft'],
+            ['Page B', expectedB, 'Second page revised'],
+          ]) {
+            const entry = byTitle.get(title);
+            assert.equal(entry.items[0].n, 1);
+            assert.equal(entry.items[0].note, note);
+            assert.ok(bundle.names.includes(entry.image));
+            assert.ok(text.includes(entry.image));
+            const png = PNG.sync.read(await bundle.read(entry.image));
+            const rgb = (x, y) => [...png.data.subarray((png.width * y + x) * 4, (png.width * y + x) * 4 + 3)];
+            assert.deepEqual(rgb(png.width - 50, 300), background, title + ' sidebar region');
+            assert.deepEqual(rgb(png.width / 2 | 0, png.height - 32), background, title + ' toolbar region');
+            assert.ok(png.data.some((value, i, data) => i % 4 === 0 && value > 220 && data[i + 1] < 90 && data[i + 2] < 100));
+          }
+        };
+
+        const loose = await batch('files');
+        await verifyBundle(loose, [217, 236, 205]);
+        assert.equal(await bHost.count(), 0);
+        const active = await worker.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0].url);
+        assert.equal(active, page.url());
+        await b.evaluate(() => { document.body.style.background = 'rgb(229, 214, 246)'; });
+        await button('设置').click();
+        await host.getByRole('radio', { name: 'ZIP' }).click();
+        await pressEscape();
+        await showSidebar();
+        assert.equal(await choosePage('Page B').isChecked(), true);
+        const zip = await batch('zip');
+        await verifyBundle(zip, [229, 214, 246]);
+
+        await pageGroup('Page C').getByRole('button', { name: 'Page C', exact: true }).click();
+        await pageGroup('Page C').getByText('Unselected third draft', { exact: true }).waitFor();
+        const opened = context.waitForEvent('page');
+        await pageGroup('Page C').getByRole('button', { name: '打开页面', exact: true }).click();
+        const c = await opened;
+        await c.waitForURL(origin + '/c');
+        const cList = c.locator('#annotoai').getByRole('button', { name: '本页标注列表', exact: true });
+        await cList.waitFor();
+        await page.bringToFront();
+        await confirmClear('Page C');
+        await pageGroup('Page C').waitFor({ state: 'detached' });
+        await cList.getByText('0', { exact: true }).waitFor();
+        await c.close();
+        await pageGroup('Page A').getByRole('button', { name: '编辑 First page draft', exact: true }).click();
+        const editor = host.getByRole('textbox');
+        await editor.fill('Deleted while editing');
+        assert.equal(await sidebar.getByRole('button', { name: '导出图文' }).isEnabled(), false);
+        await pageGroup('Page A').getByRole('button', { name: '删除 First page draft', exact: true }).click();
+        await editor.waitFor({ state: 'hidden' });
+        await button('撤销').click();
+        await pageGroup('Page A').getByRole('button', { name: '编辑 First page draft', exact: true }).click();
+        assert.equal(await editor.inputValue(), 'First page draft');
+        await note('First page revised from sidebar');
+        await pageGroup('Page A').getByRole('button', { name: 'First page revised from sidebar', exact: true }).click();
+        await sidebar.waitFor();
+        await page.screenshot({ path: resolve(out, 'multi-page-sidebar.png') });
+        await b.close();
         await button('退出标注').click();
-        return { entries: names, files: loose, zip, imagesByteEqual: true };
+        return { files: loose.folder, zip: zip.folder, freshPages: 2, closedPageWrites: 0 };
       });
     }
     if (process.env.ANNOTOAI_STAGE === undefined) {
@@ -996,8 +1085,8 @@ try {
         await button('编号').click();
         await move('iframe', true);
         await note('Only the frame');
-        await button('复制本页').click();
-        await host.getByText('已复制图片和文字', { exact: true }).waitFor();
+        await copyText();
+        await host.getByText('已复制文字', { exact: true }).waitFor();
         await button('退出标注').click();
         const items = await paste();
         const text = items.find(item => item.type === 'text/plain').text;
@@ -1061,10 +1150,8 @@ try {
           await button('设置').click();
           const bounds = await host.getByRole('toolbar').boundingBox();
           const settingsBounds = await host.getByRole('region', { name: '设置' }).boundingBox();
-          const actionNames = await Promise.all(['复制本页', '复制全部', '另存'].map(name => button(name).innerText()));
           assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width);
           assert.ok(settingsBounds.x >= 0 && settingsBounds.x + settingsBounds.width <= width);
-          assert.deepEqual(actionNames, ['', '', '']);
           observations.push({ width, toolbar: Math.round(bounds.width) });
           if (width === 700) await page.screenshot({ path: resolve(out, 'toolbar-700.png') });
           await pressEscape();
@@ -1082,7 +1169,7 @@ try {
         const pathSetting = host.getByRole('checkbox', { name: '另存后复制路径' });
         if (await pathSetting.isChecked()) await pathSetting.uncheck();
         await pressEscape();
-        await button('另存').click();
+        await exportPages();
         await host.getByText('已另存 ZIP', { exact: true }).waitFor();
         const folder = resolve(downloads, 'AnnoToAI');
         const latest = (await readdir(folder)).sort().at(-1);
@@ -1109,6 +1196,9 @@ try {
       await check('active-tab switch discards the pending capture and restores the toolbar', async () => {
         await page.goto(origin + '/switch');
         await inject();
+        await button('编号').click();
+        await move('.card', true);
+        await note('Interrupted capture');
         const other = await context.newPage();
         await other.goto(origin + '/other', { waitUntil: 'domcontentloaded' });
         await page.bringToFront();
@@ -1122,13 +1212,15 @@ try {
             return original(...args);
           };
         });
-        await button('复制本页').click();
+        await exportPages();
         await poll(() => worker.evaluate(() => globalThis.captureStarted));
         await other.bringToFront();
         await delay(1400);
+        const active = await worker.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0].url);
+        assert.equal(active, other.url());
         await page.bringToFront();
         await host.getByText('截图已取消', { exact: false }).waitFor();
-        assert.equal(await button('复制本页').isEnabled(), true);
+        assert.equal(await button('导出图文').isEnabled(), true);
         await worker.evaluate(() => globalThis.restoreCapture());
         await other.close();
         await button('退出标注').click();
@@ -1190,21 +1282,30 @@ try {
 
       const toolbar = host.getByRole('toolbar');
       const count = button('本页标注列表');
-      const list = host.getByRole('region', { name: '本页标注列表' });
+      const list = sidebar;
       const position = host.getByRole('combobox', { name: '工具栏位置' });
       assert.equal(await count.innerText(), '2');
       assert.equal(await count.locator('svg.lucide-list').count(), 1);
       const countBounds = await count.boundingBox();
-      const copyBounds = await button('复制本页').boundingBox();
-      assert.ok(countBounds.x < copyBounds.x && countBounds.width > countBounds.height);
-      assert.equal(countBounds.y + countBounds.height / 2, copyBounds.y + copyBounds.height / 2);
+      assert.ok(countBounds.width > countBounds.height);
+      const viewport = await page.evaluate(() => innerWidth);
       await count.click();
       assert.equal(await count.getAttribute('aria-expanded'), 'true');
       assert.equal(await list.locator('.annotation-row').filter({ hasText: 'Edited numbered note' }).locator('.list-number').innerText(), '1');
       assert.equal(await list.locator('.annotation-row').filter({ hasText: 'Anchored text' }).locator('.list-number').count(), 0);
       await button('删除 Edited numbered note').click();
       await poll(async () => (await pixel(...labelPoint))[0] === 165);
-      assert.ok((await list.boundingBox()).y < (await toolbar.boundingBox()).y);
+      const sideBounds = await list.boundingBox();
+      assert.ok(sideBounds.x + sideBounds.width >= viewport - 20);
+      assert.equal(await page.evaluate(() => innerWidth), viewport);
+      await list.getByRole('button', { name: 'Anchored text', exact: true }).click();
+      await list.waitFor();
+      assert.ok(await list.isVisible());
+      await button('收起工具栏').click();
+      await toolbar.waitFor({ state: 'hidden' });
+      await list.waitFor();
+      await button('展开工具栏').click();
+      await toolbar.waitFor();
       await page.screenshot({ path: resolve(out, 'toolbar-bottom-list.png') });
 
       await button('设置').click();
@@ -1212,10 +1313,10 @@ try {
       await position.selectOption('top');
       await poll(async () => (await toolbar.boundingBox()).y === 16);
       assert.ok((await position.boundingBox()).y > (await toolbar.boundingBox()).y);
-      await button('设置').click();
-      await count.click();
-      assert.ok((await list.boundingBox()).y > (await toolbar.boundingBox()).y);
-      await count.click();
+      if (await position.isVisible()) await button('设置').click();
+      await showSidebar();
+      assert.ok(Math.abs((await list.boundingBox()).x - sideBounds.x) <= 2);
+      await hideSidebar();
 
       const grip = button('移动工具栏');
       const start = await toolbar.boundingBox();
