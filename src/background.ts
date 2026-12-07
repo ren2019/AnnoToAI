@@ -1,5 +1,6 @@
 import { t } from './shared/i18n';
 import { afterCopy } from './shared/after-copy';
+import { commentHistoryKey, isReusableComment, recentComments } from './shared/comment-history';
 import { readSettings } from './shared/settings';
 import type { Reply } from './shared/messages';
 import { exportNoticeKey, isDraftSelection, isExportNotice } from './shared/export-session';
@@ -80,6 +81,22 @@ async function recoverExportNotice(tabId: number, documentId: string | undefined
   return notice.failure;
 }
 
+let historyWrite = Promise.resolve();
+
+async function readCommentHistory() {
+  const stored: unknown = (await chrome.storage.local.get(commentHistoryKey))[commentHistoryKey];
+  return Array.isArray(stored) ? recentComments(stored) : [];
+}
+
+function saveCommentHistory(comment: string) {
+  const next = historyWrite.catch(() => undefined).then(async () => {
+    const recent = recentComments([comment, ...await readCommentHistory()]);
+    await chrome.storage.local.set({ [commentHistoryKey]: recent });
+  });
+  historyWrite = next;
+  return next;
+}
+
 function respondTo<T>(task: Promise<T>, respond: (reply: Reply<T>) => void) {
   void task.then(
     value => respond({ ok: true, value }),
@@ -107,6 +124,12 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     else if (Array.isArray(urls) && urls.every(url => typeof url === 'string' && supported(url))) {
       respondTo(chrome.storage.session.set({ [key]: urls }), respond);
     } else return;
+  }
+  else if (message?.type === 'comment-history') {
+    const value: unknown = message.comment;
+    if (value === undefined) respondTo(historyWrite.catch(() => undefined).then(readCommentHistory), respond);
+    else if (isReusableComment(value)) respondTo(saveCommentHistory(value), respond);
+    else return;
   }
   else if (message?.type === 'after-copy' && sender.tab) {
     const tab = sender.tab;

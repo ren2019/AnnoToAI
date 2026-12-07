@@ -45,6 +45,17 @@ test('copy text keeps page order, URLs, and page-local numbering', () => {
   assert.doesNotMatch(text, /shot\.png|Screenshot|Captured/);
 });
 
+test('multiline comments keep line breaks in copied Markdown, export and JSON', () => {
+  const note = 'First line\n\nLast line';
+  const items = [{ ...notes[0], note }];
+  const data = pageExport(page, env, items);
+  const draft = { ...page, env, updatedAt: page.capturedAt, revision: '1', items };
+  for (const text of [markdown(data), draftsMarkdown([draft])]) {
+    assert.match(text, /① First line *\n +\n +Last line/);
+  }
+  assert.equal(JSON.parse(json(data)).items[0].note, note);
+});
+
 test('export selection requires ordered, distinct URL and revision references', () => {
   const selected = { url: page.url, revision: '1' };
   assert.ok(isDraftSelection([selected]));
