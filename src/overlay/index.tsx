@@ -358,6 +358,8 @@ function open() {
   }
 
   function replace(next: Annotation[]) {
+    const editingId = editing?.id;
+    if (editingId && items.some(item => item.id === editingId) && !next.some(item => item.id === editingId)) editing = null;
     items = next;
     const draft = {
       url: route, title: document.title || location.hostname, revision: newId(),
