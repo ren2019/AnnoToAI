@@ -1396,7 +1396,8 @@ try {
       await note('Legacy saved comment');
       await poll(() => worker.evaluate(async url => {
         const key = 'draft:' + url;
-        return (await chrome.storage.local.get(key))[key]?.items[0].note === 'Legacy saved comment';
+        const state = await chrome.storage.local.get([key, 'commentHistory']);
+        return state[key]?.items[0].note === 'Legacy saved comment' && state.commentHistory?.includes('Legacy saved comment');
       }, page.url()));
       await worker.evaluate(() => chrome.storage.local.remove('commentHistory'));
       await openFree(430, 310);

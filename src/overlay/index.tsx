@@ -685,7 +685,7 @@ function open() {
 
   window.addEventListener('resize', () => { if (!requestCapture) surface.resize(); clearHover(); paint(); }, { signal });
   window.addEventListener('scroll', () => {
-    const repaint = hover || pairPreview || surface.mode === 'viewport' || isNoteTool(tool);
+    const repaint = hover || pairPreview || editing || surface.mode === 'viewport' || isNoteTool(tool);
     clearHover();
     if (repaint) paint();
   }, { signal, passive: true });
