@@ -2,7 +2,7 @@ import { t } from './shared/i18n';
 import { afterCopy } from './shared/after-copy';
 import { readSettings } from './shared/settings';
 import type { Reply } from './shared/messages';
-import { isDraftSelection } from './shared/export-session';
+import { exportNoticeKey, isDraftSelection, isExportNotice } from './shared/export-session';
 import { exportSelected } from './export-selected';
 import { clearToolbarCount, setToolbarCount, watchBrowserTheme } from './toolbar';
 
@@ -57,7 +57,7 @@ chrome.tabs.onUpdated.addListener((id, info, tab) => {
 });
 chrome.tabs.onRemoved.addListener(id => {
   void clearToolbarCount(id).catch(() => undefined);
-  inTab(id, () => chrome.storage.session.remove([sessionKey(id), 'selection:' + id]));
+  inTab(id, () => chrome.storage.session.remove([sessionKey(id), 'selection:' + id, exportNoticeKey(id)]));
 });
 
 async function openPage(url: string, source: chrome.tabs.Tab) {
@@ -70,6 +70,14 @@ async function openPage(url: string, source: chrome.tabs.Tab) {
   await chrome.tabs.update(id, { active: true });
   await chrome.windows.update(target.windowId, { focused: true });
   if ((await chrome.tabs.get(id)).status === 'complete') await switchOverlay(id, 'activate');
+}
+
+async function recoverExportNotice(tabId: number, documentId: string | undefined) {
+  const key = exportNoticeKey(tabId);
+  const notice = (await chrome.storage.session.get(key))[key];
+  if (!isExportNotice(notice) || (documentId && notice.initiatorDocumentId === documentId)) return;
+  await chrome.storage.session.remove(key);
+  return notice.failure;
 }
 
 function respondTo<T>(task: Promise<T>, respond: (reply: Reply<T>) => void) {
@@ -106,6 +114,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
   else if (message?.type === 'open-draft-page' && sender.tab && typeof message.url === 'string' && supported(message.url)) {
     respondTo(openPage(message.url, sender.tab), respond);
+  }
+  else if (message?.type === 'recover-export-notice' && sender.tab?.id !== undefined) {
+    respondTo(recoverExportNotice(sender.tab.id, sender.documentId), respond);
   }
   else if (message?.type === 'export-selected' && (message.format === 'files' || message.format === 'zip')) {
     const pages: unknown = message.pages;

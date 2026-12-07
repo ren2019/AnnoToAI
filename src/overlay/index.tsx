@@ -15,11 +15,11 @@ import { draftsMarkdown, pageExport } from '../shared/export';
 import { checkPixelBytes, fitPng } from '../shared/capture';
 import { copyWhenReady, writeText } from '../shared/clipboard';
 import { send, type Reply } from '../shared/messages';
-import type { CapturedPage, ExportResult, PrepareCapture, VerifyCapture } from '../shared/export-session';
+import type { CapturedPage, ExportFailure, ExportResult, PrepareCapture, VerifyCapture } from '../shared/export-session';
 import { anchor, documentRect, elementAt, pickRect, resolveAnnotations } from '../shared/selector';
 
 let close: (() => void) | undefined;
-let activeOverlay: { surface: ReturnType<typeof makeCanvas>; content: HTMLElement; paint: () => void } | undefined;
+let activeOverlay: { surface: ReturnType<typeof makeCanvas>; content: HTMLElement; paint: () => void; recoverExportNotice: () => void } | undefined;
 let requestCapture: { id: string; release: () => void; verify: (message: VerifyCapture) => Promise<CapturedPage> } | undefined;
 let exportProgress: ((count: number, total: number) => void) | undefined;
 const initialized = Symbol.for('annotoai.content.initialized');
@@ -245,6 +245,19 @@ function open() {
     if (!signal.aborted) refresh();
   }
 
+  function formatExportFailure(result: ExportFailure) {
+    return t('exportPageFailed', result.title, result.url, result.reason);
+  }
+
+  function recoverExportNotice() {
+    void send<ExportFailure | undefined>({ type: 'recover-export-notice' }).then(failure => {
+      if (!failure || signal.aborted || busy) return;
+      deliveryStatus = formatExportFailure(failure);
+      sidebarOpen = true;
+      refresh();
+    }).catch(() => undefined);
+  }
+
   function save() {
     const pages = openSelection().map(({ url, revision }) => ({ url, revision }));
     if (busy || editing || loading || !pages.length) return;
@@ -258,7 +271,7 @@ function open() {
     };
     const path = writes.then(() => send<ExportResult>({ type: 'export-selected', pages, format })).then(result => {
       if (result.type === 'saved') return result.path;
-      throw new Error(t('exportPageFailed', result.title, result.url, result.reason));
+      throw new Error(formatExportFailure(result));
     });
     const copied = shouldCopyPath ? copyWhenReady(path) : Promise.resolve();
     void Promise.allSettled([path, copied]).then(([result, clipboard]) => {
@@ -637,7 +650,8 @@ function open() {
   observer.observe(document.documentElement);
   signal.addEventListener('abort', () => observer.disconnect(), { once: true });
   close = exit;
-  activeOverlay = { surface, content, paint: () => { surface.resize(); paint(); } };
+  activeOverlay = { surface, content, paint: () => { surface.resize(); paint(); }, recoverExportNotice };
+  recoverExportNotice();
   badge();
   void restore(route);
   const settingsListener: Parameters<typeof chrome.storage.local.onChanged.addListener>[0] = changes => {
@@ -684,6 +698,8 @@ if (!Reflect.get(globalThis, initialized)) {
     } else if (message?.type === 'finish-export-capture') {
       if (requestCapture && requestCapture.id === message.id) requestCapture.release();
       respond({ ok: true });
+    } else if (message?.type === 'export-notice-available') {
+      activeOverlay?.recoverExportNotice();
     } else if (message?.type === 'export-progress') {
       exportProgress?.(message.count, message.total);
     }

@@ -1,7 +1,7 @@
 import { retryCapture } from './shared/capture';
 import { allDrafts, type Draft } from './shared/drafts';
 import { downloadFiles, exportFiles, type SaveRequest } from './shared/download';
-import type { DraftRef, ExportResult, FinishCapture, PrepareCapture, VerifyCapture, CapturedPage } from './shared/export-session';
+import { exportNoticeKey, type DraftRef, type ExportFailure, type ExportNotice, type ExportResult, type FinishCapture, type PrepareCapture, type VerifyCapture, type CapturedPage } from './shared/export-session';
 import { t } from './shared/i18n';
 import type { Reply } from './shared/messages';
 
@@ -34,6 +34,7 @@ export async function exportSelected(source: chrome.runtime.MessageSender, selec
   let userSwitched = false;
   let invalidated: Pick<Draft, 'url' | 'title'> | undefined;
   let restoreNeeded = false;
+  let initiatorNavigated = false;
 
   function onActivated(info: chrome.tabs.OnActivatedInfo) {
     if (info.tabId !== expectedActive.get(info.windowId)) userSwitched = true;
@@ -45,6 +46,7 @@ export async function exportSelected(source: chrome.runtime.MessageSender, selec
     if (info.status === 'loading' || info.url) onRemoved(id);
   }
   function onRemoved(id: number) {
+    if (id === sourceTab.id) initiatorNavigated = true;
     invalidated ??= touched.get(id) ?? (id === sourceTab.id ? sourcePage : undefined);
   }
   function checkChanges() {
@@ -83,6 +85,7 @@ export async function exportSelected(source: chrome.runtime.MessageSender, selec
   chrome.windows.onFocusChanged.addListener(onFocusChanged);
   try {
     try {
+      await chrome.storage.session.remove(exportNoticeKey(sourceTab.id));
       await checkActive(sourceTab);
       const [drafts, tabs] = await Promise.all([allDrafts(), chrome.tabs.query({})]);
       const byUrl = new Map(drafts.map(draft => [draft.url, draft]));
@@ -148,11 +151,17 @@ export async function exportSelected(source: chrome.runtime.MessageSender, selec
       return { type: 'saved', path };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      return { type: 'page-failed', url: page.url, title: page.title, reason };
+      const failure: ExportFailure = { type: 'page-failed', url: page.url, title: page.title, reason };
+      if (initiatorNavigated && await chrome.tabs.get(sourceTab.id).catch(() => undefined)) {
+        const notice: ExportNotice = { initiatorDocumentId: source.documentId, failure };
+        await chrome.storage.session.set({ [exportNoticeKey(sourceTab.id)]: notice });
+        void chrome.tabs.sendMessage(sourceTab.id, { type: 'export-notice-available' }, { frameId: 0 }).catch(() => undefined);
+      }
+      return failure;
     } finally {
       if (restoreNeeded && !userSwitched) {
         const initiator = await chrome.tabs.get(sourceTab.id).catch(() => undefined);
-        if (hasLiveUrl(initiator, sourceTab.url) && !userSwitched) {
+        if (initiator?.windowId === sourceTab.windowId && !userSwitched) {
           expectedActive.set(sourceTab.windowId, sourceTab.id);
           expectedWindow = sourceTab.windowId;
           await chrome.tabs.update(sourceTab.id, { active: true }).catch(() => undefined);
