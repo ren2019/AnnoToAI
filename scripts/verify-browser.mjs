@@ -1321,7 +1321,8 @@ try {
       await button('删除 Edited numbered note').click();
       await poll(async () => (await pixel(...labelPoint))[0] === 165);
       const sideBounds = await list.boundingBox();
-      assert.ok(sideBounds.x + sideBounds.width >= viewport - 20);
+      const contentWidth = await page.evaluate(() => document.documentElement.clientWidth);
+      assert.ok(Math.abs(contentWidth - sideBounds.x - sideBounds.width - 12) <= 2);
       assert.equal(await page.evaluate(() => innerWidth), viewport);
       await list.getByRole('button', { name: 'Anchored text', exact: true }).click();
       await list.waitFor();
