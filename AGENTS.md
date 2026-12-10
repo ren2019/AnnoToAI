@@ -15,3 +15,7 @@ See [Triage labels](docs/agents/triage-labels.md) for the five triage roles and 
 ### Domain docs
 
 See [Domain docs](docs/agents/domain.md) for the single-context layout and the project specification.
+
+### Extension version
+
+When changing the packaged extension, follow the [version convention](.agents/skills/dogfood-annotoai/SKILL.md#2-build-and-lock-the-artifact) in the source change. Use the explicit `$dogfood-annotoai` invocation for delivery to Ego.
