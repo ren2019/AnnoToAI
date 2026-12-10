@@ -1714,8 +1714,18 @@ try {
       await click.waitFor();
       await stillClick();
       await countIs(0, 12);
+      await page.goForward({ waitUntil: 'commit' });
+      await click.waitFor();
+      await stillClick();
+      await button('退出标注').click();
+      await host.waitFor({ state: 'detached' });
+      await page.goBack({ waitUntil: 'commit' });
+      await page.waitForURL(origin + '/b', { waitUntil: 'commit' });
+      await page.waitForLoadState('domcontentloaded');
+      assert.equal(await host.count(), 0);
+      await inject();
+      assert.equal(await callout.getAttribute('aria-pressed'), 'true');
 
-      await callout.click();
       await move('.card', true);
       await note('From this page');
       await countIs(1, 13);

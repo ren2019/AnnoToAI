@@ -21,7 +21,7 @@ import type { CapturedPage, ExportFailure, ExportResult, PrepareCapture, VerifyC
 import { anchor, documentRect, elementAt, pickRect, resolveAnnotations } from '../shared/selector';
 
 let close: (() => void) | undefined;
-let activeOverlay: { surface: ReturnType<typeof makeCanvas>; content: HTMLElement; paint: () => void; recoverExportNotice: () => void; resumeTool: (tool: Tool) => void } | undefined;
+let activeOverlay: { surface: ReturnType<typeof makeCanvas>; content: HTMLElement; paint: () => void; recoverExportNotice: () => void } | undefined;
 let requestCapture: { id: string; release: () => void; verify: (message: VerifyCapture) => Promise<CapturedPage> } | undefined;
 let exportProgress: ((count: number, total: number) => void) | undefined;
 const initialized = Symbol.for('annotoai.content.initialized');
@@ -103,11 +103,8 @@ async function prepareCapture({ id, draft, zoom }: PrepareCapture) {
   }
 }
 
-function open(initialTool?: Tool) {
-  if (close) {
-    if (initialTool) activeOverlay?.resumeTool(initialTool);
-    return;
-  }
+function open(initialTool: Tool = defaultTool) {
+  if (close) return;
   requestCapture?.release();
   const { host, shadow } = appendOverlay();
   const content = document.createElement('div');
@@ -138,7 +135,7 @@ function open(initialTool?: Tool) {
   let restoreRequest = 0;
   let writes: Promise<unknown> = Promise.resolve();
   let zoom = 1;
-  let tool = initialTool ?? defaultTool;
+  let tool = initialTool;
   let selected: string | undefined;
   let editing: Comment | null = null;
   let first: { element: Element; anchor: Anchor } | null = null;
@@ -344,10 +341,10 @@ function open(initialTool?: Tool) {
     surface.canvas.classList.toggle('click-through', next === 'click');
   }
 
-  function choose(next: Tool, remember = true) {
+  function choose(next: Tool) {
     resetInteraction();
     applyTool(next);
-    if (remember) void chrome.runtime.sendMessage({ type: 'choose-tool', tool }).catch(() => undefined);
+    void chrome.runtime.sendMessage({ type: 'choose-tool', tool }).catch(() => undefined);
     refresh();
     paint();
   }
@@ -384,7 +381,7 @@ function open(initialTool?: Tool) {
     paint();
   }
 
-  function exit() {
+  function exit(endSession = true) {
     lastCanvasClick = undefined;
     requestCapture?.release();
     activeOverlay = undefined;
@@ -393,7 +390,7 @@ function open(initialTool?: Tool) {
     root.unmount();
     host.remove();
     close = undefined;
-    badge(false);
+    if (endSession) badge(false);
   }
 
   function badge(active = true) {
@@ -701,6 +698,7 @@ function open(initialTool?: Tool) {
   window.addEventListener('hashchange', syncRoute, { signal });
   window.addEventListener('focus', () => { if (!editing && !busy) void restore(route); }, { signal });
   window.addEventListener('pageshow', () => { syncRoute(); void restore(route); }, { signal });
+  window.addEventListener('pagehide', () => exit(false), { signal });
 
   window.addEventListener('resize', () => { if (!requestCapture) surface.resize(); clearHover(); paint(); }, { signal });
   window.addEventListener('scroll', () => {
@@ -713,9 +711,7 @@ function open(initialTool?: Tool) {
   observer.observe(document.documentElement);
   signal.addEventListener('abort', () => observer.disconnect(), { once: true });
   close = exit;
-  activeOverlay = { surface, content, paint: () => { surface.resize(); paint(); }, recoverExportNotice,
-    resumeTool: next => { if (next !== tool) choose(next, false); },
-  };
+  activeOverlay = { surface, content, paint: () => { surface.resize(); paint(); }, recoverExportNotice };
   applyTool(tool);
   recoverExportNotice();
   badge();
