@@ -4,6 +4,7 @@ import { commentHistoryKey, isReusableComment, recentComments } from './shared/c
 import { readSettings } from './shared/settings';
 import type { Reply } from './shared/messages';
 import { exportNoticeKey, isDraftSelection, isExportNotice } from './shared/export-session';
+import { defaultTool, isTool } from './shared/tools';
 import { exportSelected } from './export-selected';
 import { clearToolbarCount, setToolbarCount, watchBrowserTheme } from './toolbar';
 
@@ -23,14 +24,18 @@ function inTab(id: number, task: () => Promise<void>) {
   const next = (actions.get(id) ?? Promise.resolve()).then(task).catch(() => undefined);
   actions.set(id, next);
   void next.then(() => { if (actions.get(id) === next) actions.delete(id); });
+  return next;
 }
 
 async function switchOverlay(id: number, type: 'toggle' | 'activate') {
+  const key = 'tool:' + id;
+  const saved: unknown = type === 'activate' && (await chrome.storage.session.get(key))[key];
+  const tool = isTool(saved) ? saved : defaultTool;
   try {
-    return await chrome.tabs.sendMessage(id, { type }, { frameId: 0 }) === true;
+    return await chrome.tabs.sendMessage(id, { type, tool }, { frameId: 0 }) === true;
   } catch {
     await chrome.scripting.executeScript({ target: { tabId: id }, files: ['content.js'] });
-    return await chrome.tabs.sendMessage(id, { type: 'activate' }, { frameId: 0 }) === true;
+    return await chrome.tabs.sendMessage(id, { type: 'activate', tool }, { frameId: 0 }) === true;
   }
 }
 
@@ -40,7 +45,7 @@ function toggle(tab: chrome.tabs.Tab) {
   inTab(id, async () => {
     const active = await switchOverlay(id, 'toggle');
     if (active) await chrome.storage.session.set({ [sessionKey(id)]: true });
-    else await chrome.storage.session.remove(sessionKey(id));
+    else await chrome.storage.session.remove([sessionKey(id), 'tool:' + id]);
   });
 }
 
@@ -58,7 +63,7 @@ chrome.tabs.onUpdated.addListener((id, info, tab) => {
 });
 chrome.tabs.onRemoved.addListener(id => {
   void clearToolbarCount(id).catch(() => undefined);
-  inTab(id, () => chrome.storage.session.remove([sessionKey(id), 'selection:' + id, exportNoticeKey(id)]));
+  inTab(id, () => chrome.storage.session.remove([sessionKey(id), 'tool:' + id, 'selection:' + id, exportNoticeKey(id)]));
 });
 
 async function openPage(url: string, source: chrome.tabs.Tab) {
@@ -113,9 +118,15 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     const key = sessionKey(tabId);
     respondTo(Promise.all([
       setToolbarCount(tabId, active ? message.count : null),
-      active ? chrome.storage.session.set({ [key]: true }) : chrome.storage.session.remove(key),
+      inTab(tabId, () => active ? chrome.storage.session.set({ [key]: true }) : chrome.storage.session.remove([key, 'tool:' + tabId])),
       chrome.tabs.getZoom(tabId),
     ]).then(results => results[2]), respond);
+  }
+  else if (message?.type === 'choose-tool' && sender.tab?.id !== undefined && isTool(message.tool)) {
+    const key = 'tool:' + sender.tab.id;
+    const tool = message.tool;
+    inTab(sender.tab.id, () => chrome.storage.session.set({ [key]: tool }));
+    return;
   }
   else if (message?.type === 'selection' && sender.tab?.id !== undefined) {
     const key = 'selection:' + sender.tab.id;

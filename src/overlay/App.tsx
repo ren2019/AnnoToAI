@@ -12,6 +12,7 @@ import type { Annotation, Comment, Point, Rect } from '../shared/annotations';
 import { actionOptions, actionTarget, type AfterCopy } from '../shared/after-copy';
 import { Sidebar, type SidebarProps } from './Sidebar';
 import { CommentEditor } from './CommentEditor';
+import type { Tool } from '../shared/tools';
 import type { Settings, ToolbarPosition } from '../shared/settings';
 
 function NumberIcon() {
@@ -25,8 +26,7 @@ const tools = [
   { id: 'callout', label: t('calloutTool'), icon: NumberIcon, tip: t('calloutTip') },
   { id: 'text', label: t('textTool'), icon: Type, tip: t('textTip') },
   { id: 'pair', label: t('pairTool'), icon: Ruler, tip: t('pairTip') },
-] as const;
-export type Tool = typeof tools[number]['id'];
+] satisfies { id: Tool; label: string; icon: typeof Pointer | typeof NumberIcon; tip: string }[];
 export type Panel = 'settings' | 'about';
 
 type Props = {
@@ -86,6 +86,8 @@ function ToolbarButton({ tip, placement, ...buttonProps }: ToolbarButtonProps) {
 export function App(props: Props) {
   const { tool, choose, editing, finishNote, exit, busy, status, sidebar, settings, updateSettings, panel, togglePanel } = props;
   const { afterCopy } = settings;
+  const total = sidebar.drafts.reduce((count, draft) => count + draft.items.length, 0);
+  const annotationCount = t('annotationList', props.items.length, total);
   const dock = useRef<HTMLDivElement>(null);
   const grab = useRef<{ pointerId: number; origin: Point; bounds: DOMRect } | null>(null);
   const [toolsOpen, setToolsOpen] = useState(true);
@@ -146,9 +148,9 @@ export function App(props: Props) {
         <ToolbarButton placement={tipPlacement} size="icon" variant="ghost" aria-label={t('undo')} tip={t('undoTip')} disabled={busy || !props.canUndo} onClick={props.undo}><Undo2 size={16} /></ToolbarButton>
         <ToolbarButton placement={tipPlacement} size="icon" variant="ghost" aria-label={t('redo')} tip={t('redoTip')} disabled={busy || !props.canRedo} onClick={props.redo}><Redo2 size={16} /></ToolbarButton>
         <Separator decorative orientation="vertical" />
-        <ToolbarButton placement={tipPlacement} className="annotation-count" variant="secondary" size="icon" aria-label={t('annotationList')}
-          tip={sidebar.open ? t('closeList') : t('annotationListTip', props.items.length)} aria-expanded={sidebar.open} onClick={sidebar.toggle}>
-          <List size={16} /><span className="annotation-count-value">{props.items.length}</span>
+        <ToolbarButton placement={tipPlacement} className="annotation-count" variant="secondary" size="icon" aria-label={annotationCount}
+          tip={annotationCount} aria-expanded={sidebar.open} onClick={sidebar.toggle}>
+          <List size={16} /><span className="annotation-count-value" aria-hidden="true">{props.items.length}<span className="annotation-count-divider">｜</span><span className="annotation-count-total">{total}</span></span>
         </ToolbarButton>
         <Separator decorative orientation="vertical" />
         <div className="toolbar-end">

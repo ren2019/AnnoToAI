@@ -1,7 +1,8 @@
 import { t } from '../shared/i18n';
 import magpie from '@magpie-ui/react/styles.css?inline';
 import { createRoot } from 'react-dom/client';
-import { App, type Panel, type Tool } from './App';
+import { App, type Panel } from './App';
+import { defaultTool, isTool, type Tool } from '../shared/tools';
 import { boundsOf, commentBounds, makeCanvas, hit } from './canvas';
 import layout from './overlay.css?inline';
 import { waitForPaint } from './wait-for-paint';
@@ -20,11 +21,10 @@ import type { CapturedPage, ExportFailure, ExportResult, PrepareCapture, VerifyC
 import { anchor, documentRect, elementAt, pickRect, resolveAnnotations } from '../shared/selector';
 
 let close: (() => void) | undefined;
-let activeOverlay: { surface: ReturnType<typeof makeCanvas>; content: HTMLElement; paint: () => void; recoverExportNotice: () => void } | undefined;
+let activeOverlay: { surface: ReturnType<typeof makeCanvas>; content: HTMLElement; paint: () => void; recoverExportNotice: () => void; resumeTool: (tool: Tool) => void } | undefined;
 let requestCapture: { id: string; release: () => void; verify: (message: VerifyCapture) => Promise<CapturedPage> } | undefined;
 let exportProgress: ((count: number, total: number) => void) | undefined;
 const initialized = Symbol.for('annotoai.content.initialized');
-const defaultTool = 'callout';
 
 function isNoteTool(tool: Tool) {
   return tool === 'callout' || tool === 'text';
@@ -103,8 +103,11 @@ async function prepareCapture({ id, draft, zoom }: PrepareCapture) {
   }
 }
 
-function open() {
-  if (close) return;
+function open(initialTool?: Tool) {
+  if (close) {
+    if (initialTool) activeOverlay?.resumeTool(initialTool);
+    return;
+  }
   requestCapture?.release();
   const { host, shadow } = appendOverlay();
   const content = document.createElement('div');
@@ -135,7 +138,7 @@ function open() {
   let restoreRequest = 0;
   let writes: Promise<unknown> = Promise.resolve();
   let zoom = 1;
-  let tool: Tool = defaultTool;
+  let tool = initialTool ?? defaultTool;
   let selected: string | undefined;
   let editing: Comment | null = null;
   let first: { element: Element; anchor: Anchor } | null = null;
@@ -326,17 +329,25 @@ function open() {
     paint();
   }
 
-  function choose(next: Tool) {
+  function resetInteraction() {
     lastCanvasClick = undefined;
     panel = null;
-    tool = next;
     selected = undefined;
     editing = null;
     first = null;
     drag = moving = undefined;
     clearHover();
+  }
+
+  function applyTool(next: Tool) {
+    tool = next;
     surface.canvas.classList.toggle('click-through', next === 'click');
-    surface.canvas.style.cursor = next === 'click' ? 'default' : 'crosshair';
+  }
+
+  function choose(next: Tool, remember = true) {
+    resetInteraction();
+    applyTool(next);
+    if (remember) void chrome.runtime.sendMessage({ type: 'choose-tool', tool }).catch(() => undefined);
     refresh();
     paint();
   }
@@ -470,7 +481,7 @@ function open() {
 
   function focusItem(item: Annotation) {
     const rect = boundsOf(item);
-    choose(isNoteTool(tool) ? tool : defaultTool);
+    resetInteraction();
     selected = item.id;
     scrollTo({ left: Math.max(0, rect.x + rect.w / 2 - innerWidth / 2), top: Math.max(0, rect.y + rect.h / 2 - innerHeight / 2) });
     refresh();
@@ -626,7 +637,7 @@ function open() {
         paint();
       }
       else if (selected) { selected = undefined; refresh(); paint(); }
-      else if (tool !== defaultTool) choose(defaultTool);
+      else if (tool !== 'click' && tool !== defaultTool) choose(defaultTool);
       else exit();
     } else if (tool !== 'click' && !editing && !busy && !loading && !(event.composedPath()[0] instanceof HTMLInputElement)) {
       if ((event.key === 'Delete' || event.key === 'Backspace') && selected) {
@@ -654,7 +665,8 @@ function open() {
       if (draft?.revision !== previous || loading) {
         items = draft?.items ?? [];
         history = new History();
-        choose(defaultTool);
+        resetInteraction();
+        paint();
         badge();
       }
     } catch (error) {
@@ -673,11 +685,12 @@ function open() {
     loading = true;
     items = [];
     currentDraft = undefined;
-    drag = moving = undefined;
     status = '';
     deliveryStatus = '';
     copyPath = undefined;
-    choose(defaultTool);
+    resetInteraction();
+    refresh();
+    paint();
     void restore(route);
   }
 
@@ -700,7 +713,10 @@ function open() {
   observer.observe(document.documentElement);
   signal.addEventListener('abort', () => observer.disconnect(), { once: true });
   close = exit;
-  activeOverlay = { surface, content, paint: () => { surface.resize(); paint(); }, recoverExportNotice };
+  activeOverlay = { surface, content, paint: () => { surface.resize(); paint(); }, recoverExportNotice,
+    resumeTool: next => { if (next !== tool) choose(next, false); },
+  };
+  applyTool(tool);
   recoverExportNotice();
   badge();
   void restore(route);
@@ -736,7 +752,7 @@ if (!Reflect.get(globalThis, initialized)) {
       else open();
       respond(!!close);
     } else if (message?.type === 'activate') {
-      open();
+      open(isTool(message.tool) ? message.tool : undefined);
       respond(!!close);
     } else if (message?.type === 'prepare-export-capture') {
       respondTo(prepareCapture(message), respond);

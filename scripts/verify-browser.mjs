@@ -35,6 +35,7 @@ const cert = await readFile(certPath);
 const key = await readFile(keyPath);
 const spki = createHash('sha256').update(new X509Certificate(cert).publicKey.export({ format: 'der', type: 'spki' })).digest('base64');
 const server = createServer({ cert, key }, (request, response) => {
+  if (request.url === '/editor-keyboard') response.setHeader('Content-Security-Policy', "frame-src 'none'");
   response.setHeader('Content-Type', 'text/html; charset=utf-8');
   if (request.url === '/frame') return response.end('<title>Cross origin frame</title><button>Frame button</button>');
   const titles = {
@@ -155,6 +156,8 @@ try {
   }, target.url());
   const nativeAction = () => promisify(execFile)('swift', ['scripts/browser-action.swift', String(chrome.pid)], { timeout: 20000 });
   const nativeShortcut = () => promisify(execFile)('osascript', ['scripts/browser-shortcut.applescript', String(chrome.pid)], { timeout: 10000 });
+  const editorFrame = host.frameLocator('.editor-frame');
+  const annotationCount = host.getByRole('button', { name: /^标注列表 · / });
   const pressEscape = () => page.keyboard.press('Escape');
   if (locale !== 'zh-CN') {
     await check('browser language localizes toolbar, editor, settings, export and about', async () => {
@@ -182,9 +185,9 @@ try {
       await callout.click();
       const card = await page.locator('.card').first().boundingBox();
       await page.mouse.click(card.x + card.width / 2, card.y + card.height / 2);
-      await host.getByRole('textbox', { name: english ? 'Comment (optional)' : '評論（可選）' }).fill('Example note');
-      await button(english ? 'Confirm' : '確認').click();
-      await button(english ? 'Annotations' : '本頁標註列表').click();
+      await editorFrame.getByRole('textbox', { name: english ? 'Comment (optional)' : '評論（可選）' }).fill('Example note');
+      await editorFrame.getByRole('button', { name: english ? 'Confirm' : '確認', exact: true }).click();
+      await button(english ? 'Annotations · This page: 1 · Total: 1' : '標註列表 · 本頁 1 則 · 總計 1 則').click();
       await button(english ? 'Export with screenshots' : '匯出圖文').click();
       await host.getByText(english ? 'Separate files saved' : '已另存散檔案', { exact: true }).waitFor();
       const [saved] = await readdir(resolve(downloads, 'AnnoToAI'));
@@ -322,7 +325,7 @@ try {
       const buttons = [
         ['移动工具栏', '拖动手柄'], ['点击', '正常操作网页'], ['矩形', '拖动框出'],
         ['箭头', '从起点拖到'], ['编号', '添加编号'], ['文字', '添加不带编号的评论'], ['关系', '测量关系'],
-        ['撤销', '撤销上一步'], ['重做', '恢复撤销'], ['本页标注列表', '打开标注侧栏'],
+        ['撤销', '撤销上一步'], ['重做', '恢复撤销'], ['标注列表 · 本页 0 条 · 总计 0 条', '本页 0 条 · 总计 0 条'],
         ['设置', '调整工具栏位置'], ['收起工具栏', '收起工具栏'], ['关于 AnnoToAI', '关于 AnnoToAI'], ['退出标注', '草稿保留'],
       ];
       assert.deepEqual(await toolbar.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))),
@@ -407,11 +410,11 @@ try {
     const canvas = host.locator('canvas');
     const sidebar = host.getByRole('complementary', { name: '标注侧栏' });
     const showSidebar = async () => {
-      if (!(await sidebar.isVisible())) await button('本页标注列表').click();
+      if (!(await sidebar.isVisible())) await annotationCount.click();
       await sidebar.waitFor();
     };
     const hideSidebar = async () => {
-      if (await sidebar.isVisible()) await button('本页标注列表').click();
+      if (await sidebar.isVisible()) await annotationCount.click();
       await sidebar.waitFor({ state: 'hidden' });
     };
     const deliver = async name => {
@@ -442,8 +445,8 @@ try {
       if (click) await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
     };
     const note = async value => {
-      await host.getByRole('textbox').fill(value);
-      await button('确认').click();
+      await editorFrame.getByRole('textbox').fill(value);
+      await editorFrame.getByRole('button', { name: '确认', exact: true }).click();
     };
     const draw = async (name, from, to) => {
       await button(name).click();
@@ -457,7 +460,7 @@ try {
     await check('drawing, click-through, dark rendering, free point and double Escape', async () => {
       await button('编号').click();
       await move('iframe', true);
-      await button('取消').click();
+      await editorFrame.getByRole('button', { name: '取消', exact: true }).click();
       await draw('矩形', [20, 230], [400, 310]);
       await draw('箭头', [340, 330], [220, 250]);
       await button('编号').click();
@@ -493,8 +496,8 @@ try {
 
       await button('文字').click();
       await page.mouse.click(620, 420);
-      await host.getByRole('textbox').waitFor();
-      await button('取消').click();
+      await editorFrame.getByRole('textbox').waitFor();
+      await editorFrame.getByRole('button', { name: '取消', exact: true }).click();
       await pressEscape();
       await host.locator('button[aria-label="编号"][aria-pressed="true"]').waitFor();
       await pressEscape();
@@ -593,8 +596,8 @@ try {
         await page.mouse.move(375, 450, { steps: 6 });
         await page.mouse.up();
         await page.mouse.dblclick(375, 450);
-        assert.equal(await host.getByRole('textbox').inputValue(), 'Edited note');
-        await button('取消').click();
+        assert.equal(await editorFrame.getByRole('textbox').inputValue(), 'Edited note');
+        await editorFrame.getByRole('button', { name: '取消', exact: true }).click();
         await page.keyboard.press('Delete');
         await showSidebar();
         await sidebar.getByText('本页还没有标注。', { exact: true }).waitFor();
@@ -628,7 +631,7 @@ try {
           await host.waitFor({ state: 'detached' });
           await verifyTheme(false, null);
           await inject();
-          await button('本页标注列表').waitFor();
+          await annotationCount.waitFor();
         } finally {
           await page.emulateMedia({ colorScheme: null });
         }
@@ -719,7 +722,7 @@ try {
         await button('关系').click();
         await move('#card-a', true);
         await move('#card-a', true);
-        assert.equal(await host.getByRole('textbox').count(), 0);
+        assert.equal(await host.locator('.editor-frame').count(), 0);
         await pressEscape();
         assert.equal(await button('关系').getAttribute('aria-pressed'), 'true');
         await pressEscape();
@@ -910,8 +913,8 @@ try {
         await bHost.getByRole('button', { name: '文字', exact: true }).click();
         const card = await b.locator('.card').first().boundingBox();
         await b.mouse.dblclick(card.x + 10, card.y - 19);
-        await bHost.getByRole('textbox').fill('Second page revised');
-        await bHost.getByRole('button', { name: '确认', exact: true }).click();
+        await bHost.frameLocator('.editor-frame').getByRole('textbox').fill('Second page revised');
+        await bHost.frameLocator('.editor-frame').getByRole('button', { name: '确认', exact: true }).click();
         await bHost.getByRole('button', { name: '退出标注', exact: true }).click();
         await bHost.waitFor({ state: 'detached' });
         await b.evaluate(() => { document.body.style.background = 'rgb(217, 236, 205)'; });
@@ -1059,15 +1062,15 @@ try {
         await pageGroup('Page C').getByRole('button', { name: '打开页面', exact: true }).click();
         const c = await opened;
         await c.waitForURL(origin + '/c');
-        const cList = c.locator('#annotoai').getByRole('button', { name: '本页标注列表', exact: true });
+        const cList = c.locator('#annotoai').getByRole('button', { name: /^标注列表 · / });
         await cList.waitFor();
         await page.bringToFront();
         await confirmClear('Page C');
         await pageGroup('Page C').waitFor({ state: 'detached' });
-        await cList.getByText('0', { exact: true }).waitFor();
+        await poll(async () => (await cList.innerText()).startsWith('0｜'));
         await c.close();
         await pageGroup('Page A').getByRole('button', { name: '编辑 First page draft', exact: true }).click();
-        const editor = host.getByRole('textbox');
+        const editor = editorFrame.getByRole('textbox');
         await editor.fill('Deleted while editing');
         assert.equal(await sidebar.getByRole('button', { name: '导出图文' }).isEnabled(), false);
         await pageGroup('Page A').getByRole('button', { name: '删除 First page draft', exact: true }).click();
@@ -1156,7 +1159,7 @@ try {
         }
         assert.equal(await nodes(), baseline);
         await button('撤销').click();
-        await button('本页标注列表').click();
+        await annotationCount.click();
         await host.getByText('First revision', { exact: true }).waitFor();
         await button('重做').click();
         await host.getByText('Latest revision', { exact: true }).waitFor();
@@ -1300,17 +1303,17 @@ try {
 
       await button('文字').click();
       await page.mouse.click(...labelPoint);
-      assert.equal(await host.getByRole('textbox').count(), 0);
+      assert.equal(await host.locator('.editor-frame').count(), 0);
       await page.mouse.dblclick(...labelPoint);
-      assert.equal(await host.getByRole('textbox').inputValue(), 'Numbered note');
+      assert.equal(await editorFrame.getByRole('textbox').inputValue(), 'Numbered note');
       await note('Edited numbered note');
       assert.deepEqual(await pixel(...labelPoint), [255, 255, 255, 255]);
 
       const toolbar = host.getByRole('toolbar');
-      const count = button('本页标注列表');
+      const count = annotationCount;
       const list = sidebar;
       const position = host.getByRole('combobox', { name: '工具栏位置' });
-      assert.equal(await count.innerText(), '2');
+      assert.match(await count.innerText(), /^2｜\d+$/);
       assert.equal(await count.locator('svg.lucide-list').count(), 1);
       const countBounds = await count.boundingBox();
       assert.ok(countBounds.width > countBounds.height);
@@ -1375,7 +1378,7 @@ try {
     await check('comment editor follows ink, flips at edges and reuses only confirmed multiline comments', async () => {
       await page.goto(origin + '/comment-editor');
       await inject();
-      const editor = host.locator('.editor');
+      const editor = editorFrame.locator('.editor');
       const field = editor.getByRole('textbox', { name: '评论（可选）' });
       const history = editor.getByRole('button', { name: '历史', exact: true });
       const entries = editor.getByRole('group', { name: '历史', exact: true });
@@ -1413,13 +1416,13 @@ try {
       assert.equal(await field.inputValue(), 'Legacy saved comment');
       await field.fill('First line');
       await field.press('End');
-      await field.press('Enter');
-      await field.press('Enter');
+      await field.press('Shift+Enter');
+      await field.press('Shift+Enter');
       await field.pressSequentially('Last line');
       const multiline = 'First line\n\nLast line';
       assert.equal(await field.inputValue(), multiline);
       assert.equal(await editor.isVisible(), true);
-      await button('确认').click();
+      await editorFrame.getByRole('button', { name: '确认', exact: true }).click();
       await editor.waitFor({ state: 'detached' });
       await page.reload();
       await inject();
@@ -1436,7 +1439,7 @@ try {
         assert.equal(await entries.isVisible(), false);
         await history.click();
         await entries.getByRole('button', { name: 'First line Last line', exact: true }).click();
-        await button('确认').click();
+        await editorFrame.getByRole('button', { name: '确认', exact: true }).click();
       } finally {
         await device.send('Emulation.clearDeviceMetricsOverride');
         await device.detach();
@@ -1453,7 +1456,7 @@ try {
       assert.ok(edge.x >= toolbar.x + toolbar.width || edge.x + edge.width <= toolbar.x
         || edge.y >= toolbar.y + toolbar.height || edge.y + edge.height <= toolbar.y);
       await field.fill('Discarded comment');
-      await button('取消').click();
+      await editorFrame.getByRole('button', { name: '取消', exact: true }).click();
       await openFree(430, 380);
       await history.click();
       await entries.getByRole('button', { name: 'First line Last line', exact: true }).waitFor();
@@ -1461,7 +1464,7 @@ try {
       assert.equal(await entries.getByRole('button', { name: 'Discarded comment', exact: true }).count(), 0);
       await entries.getByRole('button', { name: 'First line Last line', exact: true }).click();
       assert.equal(await field.inputValue(), multiline);
-      await button('取消').click();
+      await editorFrame.getByRole('button', { name: '取消', exact: true }).click();
       await button('退出标注').click();
       await host.waitFor({ state: 'detached' });
     });
@@ -1485,7 +1488,7 @@ try {
       await poll(async () => (await group.getByRole('button', { name: 'Pick this comment', exact: true }).getAttribute('aria-current')) === 'true');
       assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
       assert.equal(await choosePage('Comment sidebar host').isChecked(), false);
-      assert.equal(await host.getByRole('textbox').count(), 0);
+      assert.equal(await host.locator('.editor-frame').count(), 0);
 
       await page.mouse.move(470, 300);
       await page.mouse.down();
@@ -1500,10 +1503,10 @@ try {
       await page.mouse.move(250, 455, { steps: 6 });
       await page.mouse.up();
       assert.equal(await sidebar.isVisible(), false);
-      const textComment = host.getByRole('textbox', { name: '评论', exact: true });
+      const textComment = editorFrame.getByRole('textbox', { name: '评论', exact: true });
       await page.mouse.dblclick(250, 455, { delay: 40 });
       assert.equal(await textComment.inputValue(), 'Pick this comment');
-      await button('取消').click();
+      await editorFrame.getByRole('button', { name: '取消', exact: true }).click();
       await hideSidebar();
 
       const right = await page.evaluate(() => document.documentElement.clientWidth - 115);
@@ -1517,7 +1520,7 @@ try {
       await page.mouse.down({ clickCount: 2 });
       await page.mouse.up({ clickCount: 2 });
       assert.equal(await textComment.inputValue(), 'Right edge comment');
-      await button('取消').click();
+      await editorFrame.getByRole('button', { name: '取消', exact: true }).click();
       await hideSidebar();
       await page.mouse.click(right + 15, 400);
       await poll(async () => (await rightRow.getAttribute('aria-current')) === 'true');
@@ -1540,7 +1543,7 @@ try {
       const priorInk = () => inkAt(430, 380);
       const fillA = () => inkAt(first.x + 60, first.y + 30);
       const fillB = () => inkAt(second.x + 25, second.y + 34);
-      const editor = host.getByRole('textbox');
+      const editor = editorFrame.getByRole('textbox');
       await draw('矩形', [410, 380], [510, 460]);
       await poll(async () => (await priorInk())[3] === 255);
       const committed = await priorInk();
@@ -1560,7 +1563,7 @@ try {
       assert.deepEqual(await page.evaluate(() => [scrollX, scrollY]), scroll);
       await editor.fill('First card spacing');
       await page.screenshot({ path: resolve(out, 'measure-edit-preview.png') });
-      await button('确认').click();
+      await editorFrame.getByRole('button', { name: '确认', exact: true }).click();
 
       for (const tool of ['编号', '文字']) {
         await button(tool).click();
@@ -1569,15 +1572,193 @@ try {
         await poll(async () => (await inkAt(598, 407))[3] > 0);
         assert.deepEqual(await priorInk(), committed);
         assert.deepEqual(await page.evaluate(() => [scrollX, scrollY]), scroll);
-        await button('取消').click();
+        await editorFrame.getByRole('button', { name: '取消', exact: true }).click();
         await poll(async () => (await inkAt(598, 407))[3] === 0);
       }
-      await button('本页标注列表').click();
+      await annotationCount.click();
       assert.equal(await host.locator('.list-number').first().innerText(), '1');
       assert.equal(await host.locator('.list-number').first().evaluate(node => getComputedStyle(node).fontSize), '17px');
       await button('退出标注').click();
       await host.waitFor({ state: 'detached' });
       assert.deepEqual(errors, []);
+    });
+    await check('comment editing isolates page capture and bubble handlers through Enter release', async () => {
+      await page.goto(origin + '/editor-keyboard');
+      await page.evaluate(() => {
+        window.hostKeys = [];
+        for (const target of [window, document]) {
+          for (const capture of [true, false]) {
+            for (const kind of ['keydown', 'keypress', 'keyup']) {
+              target.addEventListener(kind, event => window.hostKeys.push(
+                [target === window ? 'window' : 'document', capture, kind, event.key]), capture);
+            }
+          }
+        }
+      });
+      const hostKeys = () => page.evaluate(() => window.hostKeys);
+      await inject();
+      await move('.card', true);
+      const field = editorFrame.getByRole('textbox');
+      await field.waitFor();
+      await page.keyboard.press('7');
+      await field.pressSequentially('8 word');
+      await field.press('ArrowLeft');
+      await field.press('Backspace');
+      await field.press('ArrowRight');
+      await field.press('Shift+Enter');
+      assert.equal(await field.inputValue(), '78 wod\n');
+      await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+      const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+      await field.press(`${modifier}+a`);
+      await field.press(`${modifier}+c`);
+      await field.evaluate(field => field.setSelectionRange(field.value.length, field.value.length));
+      await field.press(`${modifier}+v`);
+      assert.equal(await field.inputValue(), '78 wod\n78 wod\n');
+      await field.fill('中文');
+      const cdp = await context.newCDPSession(page);
+      try {
+        await cdp.send('Input.imeSetComposition', { text: '测试', selectionStart: 2, selectionEnd: 2 });
+        await page.keyboard.press('Enter');
+        assert.equal(await field.isVisible(), true);
+        await cdp.send('Input.insertText', { text: '测试' });
+        assert.equal((await field.inputValue()).trim(), '中文测试');
+      } finally {
+        await cdp.detach();
+      }
+      await field.fill('中文测试');
+      await field.press('Shift+Enter');
+      await field.pressSequentially('9 done');
+      assert.equal(await field.inputValue(), '中文测试\n9 done');
+      await page.keyboard.down('Enter');
+      await page.keyboard.down('Enter');
+      await page.keyboard.up('Enter');
+      await host.locator('.editor-frame').waitFor({ state: 'detached' });
+      assert.deepEqual(await hostKeys(), []);
+      await showSidebar();
+      const edit = sidebar.getByRole('button', { name: '编辑 中文测试 9 done', exact: true });
+      await edit.click();
+      assert.equal(await field.inputValue(), '中文测试\n9 done');
+      await page.keyboard.press('Escape');
+      await host.locator('.editor-frame').waitFor({ state: 'detached' });
+      assert.deepEqual(await hostKeys(), []);
+      await edit.click();
+      await editorFrame.getByRole('button', { name: '确认', exact: true }).press('Enter');
+      await host.locator('.editor-frame').waitFor({ state: 'detached' });
+      assert.deepEqual(await hostKeys(), []);
+      await page.keyboard.press('7');
+      const keys = await hostKeys();
+      for (const target of ['window', 'document']) {
+        for (const capture of [true, false]) {
+          assert.ok(keys.some(key => key.join() === [target, capture, 'keyup', '7'].join()));
+        }
+      }
+      await button('退出标注').click();
+    });
+
+    await check('session keeps Click through navigation and restore while counts track all drafts', async () => {
+      await worker.evaluate(() => chrome.storage.local.get(null).then(data => chrome.storage.local.remove(Object.keys(data).filter(key => key.startsWith('draft:')))));
+      const other = await context.newPage();
+      const otherHost = other.locator('#annotoai');
+      const rect = otherHost.getByRole('button', { name: '矩形', exact: true });
+      const otherCount = otherHost.getByRole('button', { name: /^标注列表 · / });
+      try {
+        await other.goto(origin + '/c');
+        await inject(other);
+        await rect.click();
+        for (let index = 0; index < 12; index++) {
+          await other.mouse.move(35 + index * 60, 450);
+          await other.mouse.down();
+          await other.mouse.move(70 + index * 60, 483);
+          await other.mouse.up();
+        }
+        await poll(async () => (await otherCount.innerText()) === '12｜12');
+      } finally {
+        await other.close();
+      }
+
+      await page.goto(origin + '/a');
+      await page.evaluate(() => document.querySelector('header').insertAdjacentHTML('beforeend',
+        '<button type="button" popovertarget="site-menu">Host menu</button><div popover id="site-menu"><a href="/b">Host route</a></div>'));
+      await page.getByRole('link', { name: 'Host route', includeHidden: true }).evaluate(link => link.addEventListener('click', event => {
+        event.preventDefault();
+        history.pushState({}, '', link.href);
+        document.querySelector('#site-menu').hidePopover();
+      }));
+      await inject();
+      const click = button('点击');
+      const callout = button('编号');
+      const countIs = (current, total) => poll(async () => (await annotationCount.innerText()) === `${current}｜${total}`);
+      const stillClick = async () => assert.equal(await click.getAttribute('aria-pressed'), 'true');
+      assert.equal(await callout.getAttribute('aria-pressed'), 'true');
+      await countIs(0, 12);
+      await annotationCount.focus();
+      assert.equal(await annotationCount.getAttribute('aria-label'), '标注列表 · 本页 0 条 · 总计 12 条');
+      await host.getByRole('tooltip').filter({ hasText: '本页 0 条 · 总计 12 条' }).waitFor();
+      await click.click();
+      await page.getByRole('button', { name: 'Host button' }).click();
+      await page.getByRole('button', { name: 'Clicked' }).waitFor();
+      await page.getByRole('button', { name: 'Host menu' }).click();
+      await page.getByRole('link', { name: 'Host route' }).click();
+      await page.waitForURL(origin + '/b');
+      await stillClick();
+      await countIs(0, 12);
+
+      await page.evaluate(() => document.querySelector('header').insertAdjacentHTML('beforeend', '<a href="/c">Real page link</a>'));
+      await page.getByRole('link', { name: 'Real page link' }).click();
+      await page.waitForURL(origin + '/c');
+      await click.waitFor();
+      await stillClick();
+      await countIs(12, 12);
+      await page.goBack({ waitUntil: 'commit' });
+      await page.waitForURL(origin + '/b', { waitUntil: 'commit' });
+      await click.waitFor();
+      await stillClick();
+      await countIs(0, 12);
+
+      await callout.click();
+      await move('.card', true);
+      await note('From this page');
+      await countIs(1, 13);
+      await click.click();
+      await showSidebar();
+      await choosePage('Page C').check();
+      await countIs(1, 13);
+      await choosePage('Page C').uncheck();
+      await countIs(1, 13);
+      await sidebar.getByRole('button', { name: 'From this page', exact: true }).click();
+      await stillClick();
+      await sidebar.getByRole('button', { name: '删除 From this page', exact: true }).click();
+      await countIs(0, 12);
+      await button('撤销').click();
+      await countIs(1, 13);
+      await stillClick();
+
+      const peer = await context.newPage();
+      try {
+        await peer.goto(origin + '/peer');
+        await inject(peer);
+        await peer.evaluate(() => history.replaceState({}, '', '/b'));
+        const peerHost = peer.locator('#annotoai');
+        const peerCount = peerHost.getByRole('button', { name: /^标注列表 · / });
+        await poll(async () => (await peerCount.innerText()) === '1｜13');
+        await peerHost.getByRole('button', { name: '矩形', exact: true }).click();
+        await peer.mouse.move(300, 460);
+        await peer.mouse.down();
+        await peer.mouse.move(380, 490);
+        await peer.mouse.up();
+        await page.bringToFront();
+        await countIs(2, 14);
+        await stillClick();
+        await confirmClear('Page C');
+        await countIs(2, 2);
+        await stillClick();
+      } finally {
+        await peer.close();
+      }
+      await button('退出标注').click();
+      await inject();
+      assert.equal(await callout.getAttribute('aria-pressed'), 'true');
+      await button('退出标注').click();
     });
   }
   }
