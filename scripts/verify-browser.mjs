@@ -1721,7 +1721,7 @@ try {
       await host.waitFor({ state: 'detached' });
       await page.goBack({ waitUntil: 'commit' });
       await page.waitForURL(origin + '/b', { waitUntil: 'commit' });
-      await page.waitForLoadState('domcontentloaded');
+      await page.locator('.card').first().waitFor();
       assert.equal(await host.count(), 0);
       await inject();
       assert.equal(await callout.getAttribute('aria-pressed'), 'true');
