@@ -8,6 +8,7 @@ import issueIcon from '../../assets/about/issue.svg?inline';
 import { actionOptions, actionTarget, type AfterCopy } from '../shared/after-copy';
 import { t } from '../shared/i18n';
 import type { Settings } from '../shared/settings';
+import { isDefaultTool } from '../shared/tools';
 
 type Props = {
   settings: Settings;
@@ -38,6 +39,15 @@ export function SettingsPanel({ settings, updateSettings, close }: Props) {
         <option value="bottom">{t('bottom')}</option>
         <option value="top">{t('top')}</option>
         <option value="floating">{t('floating')}</option>
+      </NativeSelect>
+      <label className="settings-row" htmlFor="default-tool">{t('defaultTool')}</label>
+      <NativeSelect id="default-tool" value={settings.defaultTool} onChange={event => {
+        const value = event.target.value;
+        if (isDefaultTool(value)) updateSettings({ defaultTool: value });
+      }}>
+        <option value="callout">{t('calloutTool')}</option>
+        <option value="click">{t('clickTool')}</option>
+        <option value="text">{t('textTool')}</option>
       </NativeSelect>
       <fieldset className="settings-format settings-row">
         <legend>{t('saveFormat')}</legend>

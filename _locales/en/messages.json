@@ -53,6 +53,7 @@
   "emptyPage": {"message": "No annotations on this page yet."},
   "deleteAnnotation": {"message": "Delete $arg1$", "placeholders": {"arg1": {"content": "$1"}}},
   "deleteTip": {"message": "Delete this annotation"},
+  "defaultTool": {"message": "Default annotation tool"},
   "position": {"message": "Toolbar position"},
   "bottom": {"message": "Bottom of page"},
   "top": {"message": "Top of page"},

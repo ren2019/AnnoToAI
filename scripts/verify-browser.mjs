@@ -174,6 +174,10 @@ try {
       const settings = button(english ? 'Settings' : '設定');
       await settings.click();
       await host.getByRole('combobox', { name: english ? 'Toolbar position' : '工具列位置' }).waitFor();
+      const defaultTool = host.getByRole('combobox', { name: english ? 'Default annotation tool' : '預設標註工具' });
+      assert.equal(await defaultTool.inputValue(), 'callout');
+      assert.deepEqual(await defaultTool.locator('option').allTextContents(),
+        english ? ['Numbered callout', 'Click', 'Text'] : ['編號', '點擊', '文字']);
       const aboutPanel = host.locator('details').filter({ hasText: english ? 'About AnnoToAI' : '關於 AnnoToAI' });
       await aboutPanel.locator('summary').click();
       await aboutPanel.getByText(english ? 'Show AI exactly where.' : '就這裡，標給 AI 看。').waitFor();

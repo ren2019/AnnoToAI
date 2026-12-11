@@ -53,6 +53,7 @@
   "emptyPage": {"message": "本頁還沒有標註。"},
   "deleteAnnotation": {"message": "刪除 $arg1$", "placeholders": {"arg1": {"content": "$1"}}},
   "deleteTip": {"message": "刪除這條標註"},
+  "defaultTool": {"message": "預設標註工具"},
   "position": {"message": "工具列位置"},
   "bottom": {"message": "頁面底部"},
   "top": {"message": "頁面頂部"},

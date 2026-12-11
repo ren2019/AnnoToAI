@@ -53,6 +53,7 @@
   "emptyPage": {"message": "本页还没有标注。"},
   "deleteAnnotation": {"message": "删除 $arg1$", "placeholders": {"arg1": {"content": "$1"}}},
   "deleteTip": {"message": "删除这条标注"},
+  "defaultTool": {"message": "默认标注工具"},
   "position": {"message": "工具栏位置"},
   "bottom": {"message": "页面底部"},
   "top": {"message": "页面顶部"},
