@@ -157,7 +157,7 @@ try {
   const nativeAction = () => promisify(execFile)('swift', ['scripts/browser-action.swift', String(chrome.pid)], { timeout: 20000 });
   const nativeShortcut = () => promisify(execFile)('osascript', ['scripts/browser-shortcut.applescript', String(chrome.pid)], { timeout: 10000 });
   const editorFrame = host.frameLocator('.editor-frame');
-  const annotationCount = host.getByRole('button', { name: /^标注列表 · / });
+  const annotationCount = host.getByRole('button', { name: /^标注清单 · / });
   const pressEscape = () => page.keyboard.press('Escape');
   if (locale !== 'zh-CN') {
     await check('browser language localizes toolbar, editor, settings, export and about', async () => {
@@ -187,7 +187,12 @@ try {
       await page.mouse.click(card.x + card.width / 2, card.y + card.height / 2);
       await editorFrame.getByRole('textbox', { name: english ? 'Comment (optional)' : '評論（可選）' }).fill('Example note');
       await editorFrame.getByRole('button', { name: english ? 'Confirm' : '確認', exact: true }).click();
-      await button(english ? 'Annotations · This page: 1 · Total: 1' : '標註列表 · 本頁 1 則 · 總計 1 則').click();
+      await button(english ? 'Annotation list · This page: 1 · Total: 1' : '標註清單 · 本頁 1 則 · 總計 1 則').click();
+      const list = host.getByRole('complementary', { name: english ? 'Annotation list' : '標註清單' });
+      await list.getByRole('checkbox', { name: english ? 'Select all pages' : '全選頁面' }).waitFor();
+      await button(english ? 'Clear all annotations' : '清除全部標註').click();
+      await list.getByText(english ? 'Clear the selected annotations? This affects 1 page(s) and 1 annotation(s).' : '清除這 1 個頁面的 1 則標註？', { exact: true }).waitFor();
+      await button(english ? 'Cancel' : '取消').click();
       await button(english ? 'Export with screenshots' : '匯出圖文').click();
       await host.getByText(english ? 'Separate files saved' : '已另存散檔案', { exact: true }).waitFor();
       const [saved] = await readdir(resolve(downloads, 'AnnoToAI'));
@@ -325,7 +330,7 @@ try {
       const buttons = [
         ['移动工具栏', '拖动手柄'], ['点击', '正常操作网页'], ['矩形', '拖动框出'],
         ['箭头', '从起点拖到'], ['编号', '添加编号'], ['文字', '添加不带编号的评论'], ['关系', '测量关系'],
-        ['撤销', '撤销上一步'], ['重做', '恢复撤销'], ['标注列表 · 本页 0 条 · 总计 0 条', '本页 0 条 · 总计 0 条'],
+        ['撤销', '撤销上一步'], ['重做', '恢复撤销'], ['标注清单 · 本页 0 条 · 总计 0 条', '本页 0 条 · 总计 0 条'],
         ['设置', '调整工具栏位置'], ['收起工具栏', '收起工具栏'], ['关于 AnnoToAI', '关于 AnnoToAI'], ['退出标注', '草稿保留'],
       ];
       assert.deepEqual(await toolbar.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))),
@@ -408,7 +413,7 @@ try {
   if (process.env.ANNOTOAI_STAGE !== '01') {
     const button = name => host.getByRole('button', { name, exact: true });
     const canvas = host.locator('canvas');
-    const sidebar = host.getByRole('complementary', { name: '标注侧栏' });
+    const sidebar = host.getByRole('complementary', { name: '标注清单' });
     const showSidebar = async () => {
       if (!(await sidebar.isVisible())) await annotationCount.click();
       await sidebar.waitFor();
@@ -575,7 +580,7 @@ try {
         if (['04', '05', '06', '07'].includes(process.env.ANNOTOAI_STAGE)) await inject();
         else await button('设置').waitFor();
         await button('设置').click();
-        assert.equal(await host.getByRole('radio', { name: 'ZIP' }).getAttribute('aria-checked'), 'true');
+        assert.equal(await host.getByRole('radio', { name: 'ZIP' }).isChecked(), true);
         return { looseBytes, looseMs, zipBytes: (await readFile(zip)).length, zipMs };
       });
     }
@@ -1067,7 +1072,7 @@ try {
         await pageGroup('Page C').getByRole('button', { name: '打开页面', exact: true }).click();
         const c = await opened;
         await c.waitForURL(origin + '/c');
-        const cList = c.locator('#annotoai').getByRole('button', { name: /^标注列表 · / });
+        const cList = c.locator('#annotoai').getByRole('button', { name: /^标注清单 · / });
         await cList.waitFor();
         await page.bringToFront();
         await confirmClear('Page C');
@@ -1127,20 +1132,16 @@ try {
       await check('rapid edits persist only their latest URL revision and selection does not add undo entries', async () => {
         await page.goto(origin + '/edit-race');
         await inject();
-        const tab = await worker.evaluate(async url => (await chrome.tabs.query({ url }))[0].id, page.url());
-        await worker.evaluate(async tabId => {
-          await chrome.scripting.executeScript({ target: { tabId }, func: () => {
-            const original = chrome.storage.local.set;
-            let first = true;
-            chrome.storage.local.set = async function (change) {
-              if (first && Object.keys(change).some(key => key.startsWith('draft:'))) {
-                first = false;
-                await new Promise(resolve => setTimeout(resolve, 1200));
-              }
-              return original.call(chrome.storage.local, change);
-            };
-          }});
-        }, tab);
+        await worker.evaluate(() => {
+          const original = chrome.storage.local.set;
+          chrome.storage.local.set = async function (change) {
+            if (Object.keys(change).some(key => key.startsWith('draft:'))) {
+              chrome.storage.local.set = original;
+              await new Promise(resolve => setTimeout(resolve, 1200));
+            }
+            return original.call(chrome.storage.local, change);
+          };
+        });
         await button('文字').click();
         await page.mouse.click(70, 420);
         await note('First revision');
@@ -1665,7 +1666,7 @@ try {
       const other = await context.newPage();
       const otherHost = other.locator('#annotoai');
       const rect = otherHost.getByRole('button', { name: '矩形', exact: true });
-      const otherCount = otherHost.getByRole('button', { name: /^标注列表 · / });
+      const otherCount = otherHost.getByRole('button', { name: /^标注清单 · / });
       try {
         await other.goto(origin + '/c');
         await inject(other);
@@ -1697,7 +1698,7 @@ try {
       assert.equal(await callout.getAttribute('aria-pressed'), 'true');
       await countIs(0, 12);
       await annotationCount.focus();
-      assert.equal(await annotationCount.getAttribute('aria-label'), '标注列表 · 本页 0 条 · 总计 12 条');
+      assert.equal(await annotationCount.getAttribute('aria-label'), '标注清单 · 本页 0 条 · 总计 12 条');
       await host.getByRole('tooltip').filter({ hasText: '本页 0 条 · 总计 12 条' }).waitFor();
       await click.click();
       await page.getByRole('button', { name: 'Host button' }).click();
@@ -1754,7 +1755,7 @@ try {
         await inject(peer);
         await peer.evaluate(() => history.replaceState({}, '', '/b'));
         const peerHost = peer.locator('#annotoai');
-        const peerCount = peerHost.getByRole('button', { name: /^标注列表 · / });
+        const peerCount = peerHost.getByRole('button', { name: /^标注清单 · / });
         await poll(async () => (await peerCount.innerText()) === '1｜13');
         await peerHost.getByRole('button', { name: '矩形', exact: true }).click();
         await peer.mouse.move(300, 460);
@@ -1775,6 +1776,111 @@ try {
       assert.equal(await callout.getAttribute('aria-pressed'), 'true');
       await button('退出标注').click();
     });
+    await check('batch deletion includes folded and closed pages and preserves annotations added after confirmation', async () => {
+      await worker.evaluate(() => chrome.storage.local.get(null).then(data =>
+        chrome.storage.local.remove(Object.keys(data).filter(key => key.startsWith('draft:')))));
+      await page.goto(origin + '/a');
+      await inject();
+      const add = async (target, label, x = 140) => {
+        const overlay = target.locator('#annotoai');
+        const editor = overlay.frameLocator('.editor-frame');
+        await overlay.getByRole('button', { name: '文字', exact: true }).click();
+        await target.mouse.click(x, 420);
+        await editor.getByRole('textbox').fill(label);
+        await editor.getByRole('button', { name: '确认', exact: true }).click();
+      };
+      const other = await context.newPage();
+      const closed = await context.newPage();
+      const stored = urls => worker.evaluate(async paths => {
+        const keys = paths.map(url => 'draft:' + url);
+        const data = await chrome.storage.local.get(keys);
+        return keys.map(key => data[key]?.items.map(item => item.note) ?? []);
+      }, urls);
+      const original = ['Current A', 'Open B', 'Closed C'];
+      const scope = ['a', 'b', 'c'].map(path => origin + '/' + path);
+      const countIs = (current, total) => poll(async () => (await annotationCount.innerText()) === `${current}｜${total}`);
+      try {
+        await other.goto(scope[1]);
+        await inject(other);
+        await add(other, original[1]);
+        await closed.goto(scope[2]);
+        await inject(closed);
+        await add(closed, original[2]);
+        await poll(async () => (await stored(scope))[2].includes(original[2]));
+        await closed.close();
+        await page.bringToFront();
+        await add(page, original[0]);
+        await countIs(1, 3);
+        await showSidebar();
+        for (const title of ['Page B', 'Page C']) {
+          assert.equal(await pageGroup(title).getByRole('button', { name: title }).getAttribute('aria-expanded'), 'false');
+        }
+        const selectAll = sidebar.getByRole('checkbox', { name: '全选页面' });
+        await selectAll.click();
+        await sidebar.getByText('已选 3 页', { exact: true }).waitFor();
+        for (const title of ['Page A', 'Page B', 'Page C']) assert.equal(await choosePage(title).isChecked(), true);
+        await selectAll.click();
+        await sidebar.getByText('已选 0 页', { exact: true }).waitFor();
+        assert.equal(await button('删除所选标注').isEnabled(), false);
+        assert.equal(await button('复制文字').isEnabled(), false);
+        assert.equal(await button('导出图文').isEnabled(), false);
+        await choosePage('Page A').check();
+        await sidebar.getByText('已选 1 页', { exact: true }).waitFor();
+        await selectAll.click();
+        await choosePage('Page B').uncheck();
+        await button('删除所选标注').click();
+        const confirmPartial = sidebar.getByRole('group', { name: '删除所选标注', exact: true });
+        await confirmPartial.getByText('清除这 2 个页面的 2 条标注？', { exact: true }).waitFor();
+        await confirmPartial.getByRole('button', { name: '取消' }).click();
+        await sidebar.getByText('已选 2 页', { exact: true }).waitFor();
+        assert.deepEqual(await stored(scope), original.map(note => [note]));
+        assert.equal(await button('复制文字').isEnabled(), true);
+        assert.equal(await button('导出图文').isEnabled(), true);
+
+        await button('删除所选标注').click();
+        await confirmPartial.getByText('清除这 2 个页面的 2 条标注？', { exact: true }).waitFor();
+        await add(page, 'Added after confirmation', 440);
+        await countIs(2, 4);
+        await confirmPartial.getByText('清除这 2 个页面的 2 条标注？', { exact: true }).waitFor();
+        await page.screenshot({ path: resolve(out, 'batch-delete-confirmation.png') });
+        await confirmPartial.getByRole('button', { name: '确认清空' }).click();
+        await countIs(1, 2);
+        assert.deepEqual(await stored(scope), [['Added after confirmation'], [original[1]], []]);
+
+        const recreate = await context.newPage();
+        try {
+          await recreate.goto(scope[2]);
+          await inject(recreate);
+          await add(recreate, 'New closed draft');
+          await poll(async () => (await stored(scope))[2].includes('New closed draft'));
+        } finally {
+          await recreate.close();
+        }
+        await page.bringToFront();
+        await countIs(1, 3);
+        await selectAll.click();
+        await button('清除全部标注').click();
+        const confirmAll = sidebar.getByRole('group', { name: '清除全部标注', exact: true });
+        await confirmAll.getByText('清除这 3 个页面的 3 条标注？', { exact: true }).waitFor();
+        await confirmAll.getByRole('button', { name: '确认清空' }).click();
+        await countIs(0, 0);
+        await sidebar.getByText('本页还没有标注。', { exact: true }).waitFor();
+        await poll(async () => {
+          const count = other.locator('#annotoai').getByRole('button', { name: /^标注清单 · / });
+          return (await count.innerText()) === '0｜0';
+        });
+        assert.deepEqual(await stored(scope), [[], [], []]);
+        await page.goto(scope[2]);
+        await countIs(0, 0);
+        await showSidebar();
+        await sidebar.getByText('本页还没有标注。', { exact: true }).waitFor();
+        return { originalPages: 3, partialPages: 2, partialAnnotations: 2, laterAnnotationPreserved: true, remaining: 0 };
+      } finally {
+        await other.close();
+        if (!closed.isClosed()) await closed.close();
+      }
+    });
+
   }
   }
   if (process.env.ANNOTOAI_LIVE_WEB_STORE === '1') {

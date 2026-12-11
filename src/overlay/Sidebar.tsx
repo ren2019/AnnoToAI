@@ -2,7 +2,7 @@ import { Button, Checkbox } from '@magpie-ui/react';
 import { ChevronRight, Ellipsis, ExternalLink, Pencil, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { isComment, numbered, type Annotation, type Comment } from '../shared/annotations';
-import type { Draft } from '../shared/drafts';
+import type { Draft, DraftDeletion } from '../shared/drafts';
 import { t } from '../shared/i18n';
 
 const itemNames = { rect: t('rectTool'), arrow: t('arrowTool'), callout: t('calloutTool'), text: t('textTool'), pair: t('pairTool') };
@@ -16,12 +16,13 @@ export type SidebarProps = {
   title: string;
   selected: ReadonlySet<string>;
   setSelected: (url: string, checked: boolean) => void;
+  setAllSelected: (checked: boolean) => void;
   activeId?: string;
   reveal?: { id: string };
   locate: (item: Annotation) => void;
   edit: (item: Comment) => void;
   remove: (id: string) => void;
-  clear: (page: Draft) => void;
+  clear: (pages: DraftDeletion[], singlePage: boolean) => void;
   openPage: (url: string) => void;
   copy: () => void;
   save: () => void;
@@ -50,9 +51,33 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
     setHandledReveal(props.reveal);
   }, [revealing, route, props.reveal]);
   const [menu, setMenu] = useState<string>();
-  const [confirmedPage, setConfirmedPage] = useState<Draft>();
-  const selectedCount = drafts.filter(page => selected.has(page.url)).length;
+  const [confirmation, setConfirmation] = useState<{ pages: DraftDeletion[]; label: string; prompt: string; url?: string }>();
+  const selectedPages = drafts.filter(page => selected.has(page.url));
+  const selectedCount = selectedPages.length;
+  const allSelected = selectedCount > 0 && selectedCount === drafts.length;
+  const deleteLabel = t(allSelected ? 'clearAllAnnotations' : 'deleteSelectedAnnotations');
   const pages = drafts.some(page => page.url === route) ? drafts : [{ url: route, title, items: [] }, ...drafts];
+
+  function confirm(pages: Draft[], page?: Draft) {
+    const count = pages.reduce((total, draft) => total + draft.items.length, 0);
+    setConfirmation({
+      pages: pages.map(draft => ({ url: draft.url, ids: draft.items.map(item => item.id) })),
+      label: page ? t('clearPage') : deleteLabel,
+      prompt: page ? t('confirmClearPage', page.title || page.url, count) : t('confirmDeleteSelected', pages.length, count),
+      url: page?.url,
+    });
+  }
+
+  const confirmUI = confirmation && <div className="sidebar-confirm" role="group" aria-label={confirmation.label}>
+    <p>{confirmation.prompt}</p>
+    <div className="sidebar-page-actions">
+      <Button size="sm" variant="outline" onClick={() => setConfirmation(undefined)}>{t('cancel')}</Button>
+      <Button size="sm" disabled={busy || props.editing} onClick={() => {
+        props.clear(confirmation.pages, confirmation.url !== undefined);
+        setConfirmation(undefined);
+      }}>{t('confirmClear')}</Button>
+    </div>
+  </div>;
 
   function togglePage(url: string, visible: boolean) {
     setExpanded(previous => new Map(previous).set(url, !visible));
@@ -85,15 +110,9 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
               disabled={busy} onClick={() => setMenu(menu === url ? undefined : url)}><Ellipsis size={16} /></Button>}
           </div>
           {'revision' in page && menu === url && <div className="sidebar-page-actions">
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setConfirmedPage(page); setMenu(undefined); }}>{t('clearPage')}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { confirm([page], page); setMenu(undefined); }}>{t('clearPage')}</Button>
           </div>}
-          {confirmedPage?.url === url && <div className="sidebar-confirm" role="group" aria-label={t('clearPage')}>
-            <p>{t('confirmClearPage', confirmedPage.title || url, confirmedPage.items.length)}</p>
-            <div className="sidebar-page-actions">
-              <Button size="sm" variant="outline" onClick={() => setConfirmedPage(undefined)}>{t('cancel')}</Button>
-              <Button size="sm" disabled={busy} onClick={() => { props.clear(confirmedPage); setConfirmedPage(undefined); }}>{t('confirmClear')}</Button>
-            </div>
-          </div>}
+          {confirmation?.url === url && confirmUI}
           {visible && <div className="sidebar-page-body">
             {!items.length && <p className="sidebar-empty">{t('emptyPage')}</p>}
             {!current && <Button className="sidebar-open-page" size="sm" variant="ghost" disabled={busy} onClick={() => props.openPage(url)}>
@@ -120,11 +139,20 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
       })}
     </div>
     <footer className="sidebar-footer">
-      <div className="sidebar-selection">{t('pagesSelected', selectedCount)}</div>
+      <div className="sidebar-selection">
+        <label className="sidebar-select-all">
+          <Checkbox checked={allSelected ? true : selectedCount > 0 ? 'indeterminate' : false}
+            disabled={busy || !drafts.length} onCheckedChange={() => props.setAllSelected(!allSelected)} />
+          {t('selectAllPages')}
+        </label>
+        <span>{t('pagesSelected', selectedCount)}</span>
+      </div>
       <div className="sidebar-export-actions">
         <Button size="sm" variant="outline" disabled={busy || props.editing || !selectedCount} onClick={props.copy}>{t('copyText')}</Button>
         <Button size="sm" disabled={busy || props.editing || !selectedCount} onClick={props.save}>{t('exportScreenshots')}</Button>
       </div>
+      <Button size="sm" variant="outline" disabled={busy || props.editing || !selectedCount} onClick={() => confirm(selectedPages)}>{deleteLabel}</Button>
+      {!confirmation?.url && confirmUI}
       {props.status && <div className="sidebar-status" role="status">{props.status}
         {props.copyPath && <Button size="sm" variant="outline" onClick={props.copyPath}>{t('copyPath')}</Button>}
       </div>}
