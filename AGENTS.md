@@ -18,4 +18,4 @@ See [Domain docs](docs/agents/domain.md) for the single-context layout and the p
 
 ### Extension version
 
-When changing the packaged extension, follow the [version convention](.agents/skills/dogfood-annotoai/SKILL.md#2-build-and-lock-the-artifact) in the source change. Use the explicit `$dogfood-annotoai` invocation for delivery to Ego.
+When changing or reviewing the packaged extension, use the [extension versioning policy](docs/versioning.md) to set the version before merging. Use the explicit `$dogfood-annotoai` invocation for delivery to Ego.

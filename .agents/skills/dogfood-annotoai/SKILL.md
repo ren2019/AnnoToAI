@@ -32,8 +32,7 @@ Run delivery only when the user explicitly invokes `$dogfood-annotoai`. The invo
   ```
 
 - `prepare` checks the source version and writes the full Git SHA into the isolated artifact's Chromium `version_name`. Keep the JSON version and artifact SHA-256 it prints. The hash covers the relative paths and bytes of the delivered files. Lock that hash and the commit for delivery. Browser tests use isolated Chromium and the stamped artifact.
-- Version convention. Keep the same numeric `MAJOR.MINOR.PATCH` in `package.json` and `manifest.json` in the reviewed source. On the current 0.x series, use a minor bump for new functionality or an incompatible change and a patch bump for compatible fixes. Reserve 1.0.0 for an explicit stable milestone. Advance the version as part of source review when the packaged payload changes. Documentation-only revisions can reuse the version. The main delivery rejects payload changes under the installed version or a lower version. Branch and tag overrides can select a different artifact of the same version after showing the version and source. The skill never edits the numeric version.
-- Public ZIP releases are a separate authorized action. Existing releases use tag `vMAJOR.MINOR.PATCH` and assets `AnnoToAI-MAJOR.MINOR.PATCH.zip` and `.zip.sha256`. Use the original clean build for that workflow, without Ego's local `version_name` stamp.
+- Follow the [extension versioning policy](../../../docs/versioning.md). Deliver the reviewed source version. For `main`, require a higher numeric version if the packaged payload differs from the installed copy and reject a lower version. A branch or tag override may select a different artifact at the same numeric version after showing the version and source.
 
 ## 3. Install and verify Ego
 
