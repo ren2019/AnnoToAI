@@ -302,13 +302,12 @@ try {
       await nativeAction();
       await selected('文字');
       await openEditor('评论');
-      await pickDefault('callout');
-      await selected('文字');
       await button('箭头').click();
       await page.reload();
       await selected('箭头');
       await pressEscape();
       await selected('编号');
+      await pickDefault('callout');
       await pressEscape();
       await host.waitFor({ state: 'detached' });
 
