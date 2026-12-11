@@ -1814,7 +1814,7 @@ try {
         await countIs(1, 3);
         await showSidebar();
         for (const title of ['Page B', 'Page C']) {
-          assert.equal(await pageGroup(title).getByRole('button', { name: title }).getAttribute('aria-expanded'), 'false');
+          assert.equal(await pageGroup(title).getByRole('button', { name: title, exact: true }).getAttribute('aria-expanded'), 'false');
         }
         const selectAll = sidebar.getByRole('checkbox', { name: '全选页面' });
         await selectAll.click();
