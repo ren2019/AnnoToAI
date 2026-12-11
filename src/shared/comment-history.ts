@@ -1,4 +1,8 @@
 export const commentHistoryKey = 'commentHistory';
+export const commentHistoryClearedKey = 'commentHistoryCleared';
+
+export type CommentHistory = { entries: string[]; cleared: boolean };
+
 export const commentMaxLength = 500;
 const historyLimit = 20;
 

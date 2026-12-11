@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Button, Checkbox, Input, NativeSelect } from '@magpie-ui/react';
 import { X } from 'lucide-react';
 import { homepage_url as repository, version } from '../../manifest.json';
@@ -7,6 +8,7 @@ import githubIcon from '../../assets/about/github.svg?inline';
 import issueIcon from '../../assets/about/issue.svg?inline';
 import { actionOptions, actionTarget, type AfterCopy } from '../shared/after-copy';
 import { t } from '../shared/i18n';
+import { send } from '../shared/messages';
 import type { Settings } from '../shared/settings';
 import { isDefaultTool } from '../shared/tools';
 
@@ -18,6 +20,18 @@ type Props = {
 
 export function SettingsPanel({ settings, updateSettings, close }: Props) {
   const { afterCopy, toolbarPosition } = settings;
+  const [historyClear, setHistoryClear] = useState<'pending' | 'success' | 'error'>();
+
+  async function clearCommentHistory() {
+    setHistoryClear('pending');
+    try {
+      await send({ type: 'clear-comment-history' });
+      setHistoryClear('success');
+    } catch {
+      setHistoryClear('error');
+    }
+  }
+
   function setAction(action: string) {
     const next: AfterCopy = action === 'tab' || action === 'scheme' || action === 'shortcuts'
       ? { action, target: '' } : { action: 'none' };
@@ -75,6 +89,10 @@ export function SettingsPanel({ settings, updateSettings, close }: Props) {
       </label>
       <Button className="settings-row" size="sm" variant="outline"
         onClick={() => updateSettings({ sidebarLayout: null })}>{t('resetSidebarLayout')}</Button>
+      <Button type="button" className="settings-row" size="sm" variant="outline" disabled={historyClear === 'pending'}
+        onClick={clearCommentHistory}>{t('clearCommentHistory')}</Button>
+      {historyClear === 'success' && <p role="status">{t('commentHistoryCleared')}</p>}
+      {historyClear === 'error' && <p role="alert">{t('clearCommentHistoryError')}</p>}
       <details className="settings-about">
         <summary>{t('about')} <span className="about-version">v{version}</span></summary>
         <picture>

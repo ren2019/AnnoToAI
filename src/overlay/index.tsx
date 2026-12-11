@@ -7,7 +7,7 @@ import { boundsOf, commentBounds, makeCanvas, hit } from './canvas';
 import layout from './overlay.css?inline';
 import { waitForPaint } from './wait-for-paint';
 import { isComment, moved, newId, numbered, type Anchor, type Annotation, type Comment, type Pair, type Point, type Rect } from '../shared/annotations';
-import { recentComments } from '../shared/comment-history';
+import { recentComments, type CommentHistory } from '../shared/comment-history';
 import { measure } from '../shared/relation';
 import { History } from '../shared/history';
 import { defaults, readSettings, type Settings } from '../shared/settings';
@@ -369,9 +369,11 @@ function open(initialTool: Tool = defaultTool) {
   }
 
   async function loadCommentHistory() {
-    const stored = await send<string[]>({ type: 'comment-history' }).catch(() => []);
+    const history = await send<CommentHistory>({ type: 'comment-history' }).catch(() => null);
+    if (!history) return [];
+    if (history.cleared) return history.entries;
     const saved = [...drafts].reverse().flatMap(draft => draft.items.flatMap(item => isComment(item) ? [item.note] : []));
-    return recentComments([...stored, ...saved]);
+    return recentComments([...history.entries, ...saved]);
   }
 
   function previewNote(value: string) {
@@ -384,9 +386,10 @@ function open(initialTool: Tool = defaultTool) {
     if (editing && value !== null && !loading && !busy && !requestCapture && (editing.type !== 'text' || value.trim())) {
       const note = { ...editing, note: value.trim() ? value : '' };
       const existing = items.find(item => item.id === note.id);
-      if (!existing) commit([...items, note]);
-      else if (isComment(existing) && existing.note !== note.note) commit(items.map(item => item.id === note.id ? note : item));
-      if (note.note) void send({ type: 'comment-history', comment: note.note }).catch(() => undefined);
+      if (!existing || (isComment(existing) && existing.note !== note.note)) {
+        commit(existing ? items.map(item => item.id === note.id ? note : item) : [...items, note]);
+        if (note.note) void send({ type: 'comment-history', comment: note.note }).catch(() => undefined);
+      }
     }
     editing = null;
     refresh();

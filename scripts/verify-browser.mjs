@@ -179,6 +179,8 @@ try {
       assert.equal(await defaultTool.inputValue(), 'callout');
       assert.deepEqual(await defaultTool.locator('option').allTextContents(),
         english ? ['Numbered callout', 'Click', 'Text'] : ['編號', '點擊', '文字']);
+      await button(english ? 'Clear comment history' : '清除評論歷史').click();
+      await host.getByText(english ? 'Comment history cleared' : '評論歷史已清除', { exact: true }).waitFor();
       const aboutPanel = host.locator('details').filter({ hasText: english ? 'About AnnoToAI' : '關於 AnnoToAI' });
       await aboutPanel.locator('summary').click();
       await aboutPanel.getByText(english ? 'Show AI exactly where.' : '就這裡，標給 AI 看。').waitFor();
@@ -1940,6 +1942,87 @@ try {
         await other.close();
         if (!closed.isClosed()) await closed.close();
       }
+    });
+
+    await check('clearing comment history preserves drafts and starts a new history', async () => {
+      const pages = ['/history-clear-a', '/history-clear-b'].map(path => origin + path);
+      const originals = ['Original comment on page A', 'Original comment on page B'];
+      const editor = editorFrame.locator('.editor');
+      const field = editor.getByRole('textbox');
+      const entries = editor.getByRole('group', { name: '历史', exact: true });
+      const history = editor.getByRole('button', { name: '历史', exact: true });
+      const cancel = editor.getByRole('button', { name: '取消', exact: true });
+      const startComment = async (x = 440) => {
+        await button('文字').click();
+        await page.keyboard.down('Alt');
+        await page.mouse.click(x, 380);
+        await page.keyboard.up('Alt');
+        await field.waitFor();
+      };
+      const drafts = () => worker.evaluate(urls => chrome.storage.local.get(urls.map(url => 'draft:' + url)), pages);
+
+      for (const [index, url] of pages.entries()) {
+        await page.goto(url);
+        await inject();
+        await startComment();
+        await note(originals[index]);
+      }
+      const before = await poll(async () => {
+        const records = await drafts();
+        return pages.every((url, index) => records['draft:' + url]?.items[0].note === originals[index]) && records;
+      });
+      await poll(() => worker.evaluate(async notes => {
+        const { commentHistory } = await chrome.storage.local.get('commentHistory');
+        return notes.every(note => commentHistory?.includes(note));
+      }, originals));
+      await worker.evaluate(async legacy => {
+        const { commentHistory } = await chrome.storage.local.get('commentHistory');
+        await chrome.storage.local.set({ commentHistory: commentHistory.filter(note => note !== legacy) });
+      }, originals[0]);
+      await startComment(600);
+      assert.equal(await entries.isVisible(), false);
+      await history.click();
+      for (const body of originals) await entries.getByRole('button', { name: body, exact: true }).waitFor();
+      await cancel.click();
+
+      await button('设置').click();
+      await button('清除评论历史').click();
+      await host.getByText('评论历史已清除', { exact: true }).waitFor();
+      await page.screenshot({ path: resolve(out, 'comment-history-cleared.png') });
+      await button('关闭设置').click();
+
+      for (const [index, url] of pages.entries()) {
+        await page.goto(url);
+        await inject();
+        await showSidebar();
+        await sidebar.getByRole('button', { name: '编辑 ' + originals[index], exact: true }).click();
+        assert.equal(await field.inputValue(), originals[index]);
+        await history.click();
+        await entries.getByText('暂无评论历史', { exact: true }).waitFor();
+        await editor.getByRole('button', { name: '确认', exact: true }).click();
+        await hideSidebar();
+      }
+      assert.deepEqual(await drafts(), before);
+      await startComment(600);
+      await history.click();
+      await entries.getByText('暂无评论历史', { exact: true }).waitFor();
+      await note('New reusable comment');
+      await page.reload();
+      await inject();
+      await startComment(760);
+      await history.click();
+      const reusable = entries.getByRole('button', { name: 'New reusable comment', exact: true });
+      await reusable.waitFor();
+      assert.equal(await entries.getByRole('button').count(), 1);
+      await reusable.click();
+      assert.equal(await field.inputValue(), 'New reusable comment');
+      await cancel.click();
+      await button('退出标注').click();
+      await host.waitFor({ state: 'detached' });
+      return {
+        legacyDraftVisibleBeforeClear: true, originalDraftRecordsPreserved: 2,
+        historyEmptyAfterNavigation: true, newCommentReusedAfterReload: true,
+      };
     });
 
   }
