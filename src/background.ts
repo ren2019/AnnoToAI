@@ -1,6 +1,7 @@
 import { t } from './shared/i18n';
 import { afterCopy } from './shared/after-copy';
 import { commentHistoryKey, isReusableComment, recentComments } from './shared/comment-history';
+import { deleteDraftAnnotations, isDraftWrite, saveDraft, type DraftDeletion } from './shared/drafts';
 import { readSettings } from './shared/settings';
 import type { Reply } from './shared/messages';
 import { exportNoticeKey, isDraftSelection, isExportNotice } from './shared/export-session';
@@ -109,6 +110,15 @@ function respondTo<T>(task: Promise<T>, respond: (reply: Reply<T>) => void) {
   );
 }
 
+function strings(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(item => typeof item === 'string');
+}
+
+function isDraftDeletion(value: unknown): value is DraftDeletion {
+  return !!value && typeof value === 'object' && 'url' in value && typeof value.url === 'string' &&
+    supported(value.url) && 'ids' in value && strings(value.ids);
+}
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.frameId !== 0 || !supported(sender.url)) return;
   if (message?.type === 'badge' && sender.tab?.id !== undefined &&
@@ -135,6 +145,17 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     else if (Array.isArray(urls) && urls.every(url => typeof url === 'string' && supported(url))) {
       respondTo(chrome.storage.session.set({ [key]: urls }), respond);
     } else return;
+  }
+  else if (message?.type === 'save-draft') {
+    const { draft, previous, removed, added, changed } = message;
+    if (!isDraftWrite(draft) || !supported(draft.url) || (previous !== undefined && typeof previous !== 'string') ||
+        !strings(removed) || !strings(added) || !strings(changed)) return;
+    respondTo(saveDraft(draft, previous, removed, added, changed), respond);
+  }
+  else if (message?.type === 'delete-draft-annotations') {
+    const pages: unknown = message.pages;
+    if (!Array.isArray(pages) || !pages.every(isDraftDeletion)) return;
+    respondTo(deleteDraftAnnotations(pages), respond);
   }
   else if (message?.type === 'comment-history') {
     const value: unknown = message.comment;

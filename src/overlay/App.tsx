@@ -1,5 +1,5 @@
 import { t } from '../shared/i18n';
-import { Button, Checkbox, Input, NativeSelect, RadioGroup, RadioGroupItem, Separator, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@magpie-ui/react';
+import { Button, Checkbox, Input, NativeSelect, Separator, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@magpie-ui/react';
 import { ArrowUpRight, ChevronDown, GripVertical, Info, List, Pointer, Redo2, Ruler, Settings2, Square, Type, Undo2, X } from 'lucide-react';
 import { useRef, useState, type ComponentProps, type PointerEvent } from 'react';
 
@@ -195,11 +195,11 @@ export function App(props: Props) {
           <option value="top">{t('top')}</option>
           <option value="floating">{t('floating')}</option>
         </NativeSelect>
-        <strong className="settings-row">{t('saveFormat')}</strong>
-        <RadioGroup value={settings.format} onValueChange={value => updateSettings({ format: value === 'zip' ? 'zip' : 'files' })}>
-          <label><RadioGroupItem value="files" /> {t('looseFiles')}</label>
-          <label><RadioGroupItem value="zip" /> ZIP</label>
-        </RadioGroup>
+        <strong id="save-format-label" className="settings-row">{t('saveFormat')}</strong>
+        <div className="save-format" role="radiogroup" aria-labelledby="save-format-label">
+          <label><input type="radio" name="save-format" checked={settings.format === 'files'} onChange={() => updateSettings({ format: 'files' })} />{t('looseFiles')}</label>
+          <label><input type="radio" name="save-format" checked={settings.format === 'zip'} onChange={() => updateSettings({ format: 'zip' })} />ZIP</label>
+        </div>
         <label className="settings-row"><Checkbox checked={settings.copyPath}
           onCheckedChange={checked => updateSettings({ copyPath: checked === true })} /> {t('copyPathSetting')}</label>
         <label className="settings-row" htmlFor="after-copy">{t('afterCopy')}</label>

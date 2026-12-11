@@ -11,7 +11,7 @@ import { recentComments } from '../shared/comment-history';
 import { measure } from '../shared/relation';
 import { History } from '../shared/history';
 import { defaults, readSettings, type Settings } from '../shared/settings';
-import { allDrafts, readDraft, writeDraft, type Draft } from '../shared/drafts';
+import { allDrafts, type Draft, type DraftDeletion } from '../shared/drafts';
 import { environment } from '../shared/env';
 import { draftsMarkdown, pageExport } from '../shared/export';
 import { checkPixelBytes, fitPng } from '../shared/capture';
@@ -162,8 +162,8 @@ function open(initialTool: Tool = defaultTool) {
       panel={panel} togglePanel={togglePanel} items={items} canUndo={history.canUndo} canRedo={history.canRedo}
       undo={() => replay('undo')} redo={() => replay('redo')}
       sidebar={{
-        open: sidebarOpen, editing: editing !== null, toggle: toggleSidebar, drafts, route, title: document.title || location.hostname, selected: selectedUrls, setSelected,
-        activeId: selected, reveal, locate: focusItem, edit: editItem, remove, clear: clearPage, openPage, copy, save,
+        open: sidebarOpen, editing: editing !== null, toggle: toggleSidebar, drafts, route, title: document.title || location.hostname, selected: selectedUrls, setSelected, setAllSelected,
+        activeId: selected, reveal, locate: focusItem, edit: editItem, remove, clear: clearPages, openPage, copy, save,
         status: deliveryStatus, copyPath: copyPath ? copySavedPath : undefined,
       }} />);
   }
@@ -182,7 +182,16 @@ function open(initialTool: Tool = defaultTool) {
     selection ??= defaultSelection();
     if (checked) selection.add(url);
     else selection.delete(url);
-    void send({ type: 'selection', urls: [...selection] }).catch(error => {
+    saveSelection();
+  }
+
+  function setAllSelected(checked: boolean) {
+    selection = new Set(checked ? drafts.map(page => page.url) : []);
+    saveSelection();
+  }
+
+  function saveSelection() {
+    void send({ type: 'selection', urls: [...(selection ?? [])] }).catch(error => {
       deliveryStatus = errorText(error);
       if (!signal.aborted) refresh();
     });
@@ -405,6 +414,12 @@ function open(initialTool: Tool = defaultTool) {
   function replace(next: Annotation[]) {
     const editingId = editing?.id;
     if (editingId && items.some(item => item.id === editingId) && !next.some(item => item.id === editingId)) editing = null;
+    const prior = new Map(items.map(item => [item.id, item]));
+    const nextIds = new Set(next.map(item => item.id));
+    const previous = currentDraft?.revision;
+    const removed = items.filter(item => !nextIds.has(item.id)).map(item => item.id);
+    const added = next.filter(item => !prior.has(item.id)).map(item => item.id);
+    const changed = next.filter(item => prior.has(item.id) && prior.get(item.id) !== item).map(item => item.id);
     items = next;
     const draft = {
       url: route, title: document.title || location.hostname, revision: newId(),
@@ -414,8 +429,11 @@ function open(initialTool: Tool = defaultTool) {
     drafts = drafts.filter(page => page.url !== route);
     if (currentDraft) drafts.push(currentDraft);
     drafts.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.url.localeCompare(b.url));
-    writes = writes.catch(() => undefined).then(() => writeDraft(draft));
-    void writes.catch(error => {
+    const write = writes.catch(() => undefined).then(() => send<boolean>({ type: 'save-draft', draft, previous, removed, added, changed }));
+    writes = write;
+    void write.then(reconciled => {
+      if (reconciled && route === draft.url && !signal.aborted) void restore(route);
+    }, error => {
       status = t('draftFailed', errorText(error));
       if (!signal.aborted) refresh();
     });
@@ -441,21 +459,26 @@ function open(initialTool: Tool = defaultTool) {
     commit(items.filter(item => item.id !== id));
   }
 
-  async function clearPage(page: Draft) {
-    if (busy || loading) return;
-    if (page.url === route) {
-      if (page.revision === currentDraft?.revision) {
-        editing = null;
-        commit([]);
-      }
+  async function clearPages(pages: DraftDeletion[], singlePage: boolean) {
+    if (busy || loading || requestCapture) return;
+    const page = pages[0];
+    if (singlePage && page?.url === route) {
+      const ids = new Set(page.ids);
+      commit(items.filter(item => !ids.has(item.id)));
       return;
     }
+    busy = true;
+    deliveryStatus = '';
+    refresh();
     try {
-      if ((await readDraft(page.url))?.revision !== page.revision) throw new Error(t('exportDraftChanged'));
-      await writeDraft({ ...page, items: [] });
+      await writes.catch(() => undefined);
+      await send({ type: 'delete-draft-annotations', pages });
+      await restore(route);
     } catch (error) {
       deliveryStatus = errorText(error);
-      refresh();
+    } finally {
+      busy = false;
+      if (!signal.aborted) refresh();
     }
   }
 
