@@ -1971,6 +1971,14 @@ try {
         const records = await drafts();
         return pages.every((url, index) => records['draft:' + url]?.items[0].note === originals[index]) && records;
       });
+      await poll(() => worker.evaluate(async notes => {
+        const { commentHistory } = await chrome.storage.local.get('commentHistory');
+        return notes.every(note => commentHistory?.includes(note));
+      }, originals));
+      await worker.evaluate(async legacy => {
+        const { commentHistory } = await chrome.storage.local.get('commentHistory');
+        await chrome.storage.local.set({ commentHistory: commentHistory.filter(note => note !== legacy) });
+      }, originals[0]);
       await startComment(600);
       assert.equal(await entries.isVisible(), false);
       await history.click();
@@ -2011,7 +2019,10 @@ try {
       await cancel.click();
       await button('退出标注').click();
       await host.waitFor({ state: 'detached' });
-      return { originalDraftRecordsPreserved: 2, historyEmptyAfterNavigation: true, newCommentReusedAfterReload: true };
+      return {
+        legacyDraftVisibleBeforeClear: true, originalDraftRecordsPreserved: 2,
+        historyEmptyAfterNavigation: true, newCommentReusedAfterReload: true,
+      };
     });
 
   }
