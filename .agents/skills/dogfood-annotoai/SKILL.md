@@ -21,6 +21,7 @@ Run delivery only when the user explicitly invokes `$dogfood-annotoai`. The invo
 ## 2. Build and lock the artifact
 
 - Confirm that the latest applicable `Check` workflow run with `head_sha=$commit` in `gh api "repos/ren2019/AnnoToAI/actions/runs?head_sha=$commit"` succeeded. This also applies to historical release tags. A fail, pending result or unavailable check blocks delivery. Preview can still run isolated local checks and report the outstanding gate.
+- For delivery, once the source and `Check` have been verified, start the read-only Ego preflight in section 3 alongside the isolated build.
 - In the invoking repository set `runner="$PWD/.agents/skills/dogfood-annotoai/target.py"`. Create `run=$(mktemp -d "${TMPDIR%/}/annotoai-dogfood.XXXXXX")` and `git worktree add --detach "$run/source" "$commit"`. Run the build only in `"$run/source"`. The main checkout's ignored `dist/` is the live Ego extension and the build script replaces it.
 - Use the selected checkout’s `.node-version` and `package.json` package manager pin. With the current pin, use:
 
@@ -36,9 +37,12 @@ Run delivery only when the user explicitly invokes `$dogfood-annotoai`. The invo
 
 ## 3. Install and verify Ego
 
-Read `ego-browser skill` and the installed `ego-browser-use` instructions. Target configuration lives in [target.py](target.py). It is pinned to the existing daily Profile 1 and its known enabled unpacked AnnoToAI extension, with the exact install path and ID checked against Ego. Coordinate if an annotation session is in progress, since reload ends in-page sessions. Preserve the extension ID and browser storage for drafts, history and settings.
+Read `ego-browser skill` and the installed `ego-browser-use` instructions. Target configuration lives in [target.py](target.py). It is pinned to the existing daily Profile 1 and its known enabled unpacked AnnoToAI extension, with the exact install path and ID checked against Ego. Preserve the extension ID and browser storage for drafts, history and settings.
 
-Inspect with `python3 -B "$runner" inspect`. Report the observed manifest version and file digest. A legacy install without the runtime stamp has unknown commit identity unless independent historical evidence establishes it. Use the built candidate and preview evidence as read-only preparation and stop here for `--preview`.
+- Inspect with `python3 -B "$runner" inspect`. Report the observed manifest version and file digest. A legacy install without the runtime stamp has unknown commit identity unless independent historical evidence establishes it. For `--preview`, report the read-only findings and stop after isolated verification.
+- For an expected reload, check for open annotation sessions in the inspected profile. Use the extension's [per-tab toolbar state](../../../src/toolbar.ts) to find candidate tabs and verify that their overlays are still open. Report any part of the check that could not be verified.
+- If sessions are open, tell the user how many will be interrupted and ask whether to reload now or let them exit annotation mode first. Continue isolated checks while waiting. Proceed after explicit reload confirmation or after verifying that the user exited the open sessions. If the session check preceded a wait and there is no explicit reload confirmation, refresh it before deploying.
+- If coordination spans turns, retain the isolated checkout and the build and browser evidence. Record the run path, full source ref, commit, version and artifact SHA-256. Resume with that candidate once the gates pass and coordination is resolved. Supply the saved commit and artifact hash to `deploy`, which verifies them before changing the live installation. If the candidate is missing or its bytes differ, rebuild and verify the same pinned commit before deploying.
 
 Deploy with:
 
