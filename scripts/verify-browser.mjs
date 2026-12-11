@@ -74,6 +74,7 @@ async function startChromium(windowed, installByFlag) {
     `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
     `--lang=${locale}`,
     `--ignore-certificate-errors-spki-list=${spki}`,
+    ...(native ? ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'] : []),
     '--disable-background-networking', '--disable-component-update', '--no-proxy-server',
     ...(!windowed ? ['--headless=new', '--force-device-scale-factor=2'] : []),
     ...(installByFlag ? [`--load-extension=${dist}`] : []),
@@ -264,8 +265,12 @@ try {
       };
       const openEditor = async name => {
         const card = await page.locator('.card').first().boundingBox();
-        await page.mouse.click(card.x + card.width / 2, card.y + card.height / 2);
-        await editorFrame.getByRole('textbox', { name, exact: true }).waitFor();
+        const input = editorFrame.getByRole('textbox', { name, exact: true });
+        await poll(async () => {
+          if (await input.isVisible()) return true;
+          await page.mouse.click(card.x + card.width / 2, card.y + card.height / 2);
+          return false;
+        });
         await editorFrame.getByRole('button', { name: '取消', exact: true }).click();
       };
 
