@@ -179,6 +179,8 @@ try {
       assert.equal(await defaultTool.inputValue(), 'callout');
       assert.deepEqual(await defaultTool.locator('option').allTextContents(),
         english ? ['Numbered callout', 'Click', 'Text'] : ['編號', '點擊', '文字']);
+      await button(english ? 'Clear comment history' : '清除評論歷史').click();
+      await host.getByText(english ? 'Comment history cleared' : '評論歷史已清除', { exact: true }).waitFor();
       const aboutPanel = host.locator('details').filter({ hasText: english ? 'About AnnoToAI' : '關於 AnnoToAI' });
       await aboutPanel.locator('summary').click();
       await aboutPanel.getByText(english ? 'Show AI exactly where.' : '就這裡，標給 AI 看。').waitFor();
