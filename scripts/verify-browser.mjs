@@ -1877,6 +1877,8 @@ try {
     await worker.evaluate(() => chrome.storage.local.remove('settings'));
     const a = await context.newPage();
     const b = await context.newPage();
+    a.setDefaultTimeout(8000);
+    b.setDefaultTimeout(8000);
     const hostA = a.locator('#annotoai');
     const hostB = b.locator('#annotoai');
     const button = (host, name) => host.getByRole('button', { name, exact: true });
@@ -1916,7 +1918,7 @@ try {
     try {
       await b.goto(origin + '/layout-b');
       await inject(b);
-      await button(hostB, '矩形').click();
+      await button(hostB.getByRole('toolbar'), '矩形').click();
       await move(b, 130, pointB[1], 90, 40);
       await poll(async () => (await paintAt(hostB, ...pointB))[0] === 232);
       await button(hostB, '退出标注').click();
@@ -2000,7 +2002,7 @@ try {
 
       const toolbar = hostA.getByRole('toolbar');
       const note = button(hostA, '展开工具栏');
-      const checkCollapse = async () => {
+      const checkCollapse = async (whileCollapsed = async () => {}) => {
         const expanded = await toolbar.boundingBox();
         await button(hostA, '收起工具栏').click();
         await toolbar.waitFor({ state: 'hidden' });
@@ -2008,6 +2010,7 @@ try {
         assert.equal(await note.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(165, 31, 50)');
         assert.equal(await note.evaluate(node => node.getRootNode().activeElement === node), true);
         assert.ok(Math.abs((await note.boundingBox()).x - expanded.x) < 1);
+        await whileCollapsed(expanded);
         await a.keyboard.press('Enter');
         await toolbar.waitFor();
         const reopened = await toolbar.boundingBox();
@@ -2027,7 +2030,27 @@ try {
       }
       const toolbarGrip = button(hostA, '移动工具栏');
       const grip = await toolbarGrip.boundingBox();
-      await move(a, grip.x + 10, grip.y + 10, view.width - grip.x - 15, 150);
+      const floating = await toolbar.boundingBox();
+      await move(a, grip.x + 10, grip.y + 10, 155 - floating.x, 220 - floating.y);
+      await showList(hostA);
+      await checkCollapse(async expanded => {
+        const title = await sidebar.getByRole('heading').boundingBox();
+        await move(a, title.x + 12, title.y + 8, expanded.x - moved.x - 10, expanded.y - moved.y - 80);
+        const covering = await frame.boundingBox();
+        const tab = await note.boundingBox();
+        assert.ok(tab.x > covering.x && tab.y > covering.y &&
+          tab.x + tab.width < covering.x + covering.width && tab.y + tab.height < covering.y + covering.height);
+        await note.click({ trial: true });
+        await sidebar.getByRole('button', { name: /^关闭标注/ }).click({ trial: true });
+        await a.screenshot({ path: resolve(out, 'annotation-toolbar-floating-overlap.png') });
+        const dragged = await sidebar.getByRole('heading').boundingBox();
+        await move(a, dragged.x + 12, dragged.y + 8, moved.x - covering.x, moved.y - covering.y);
+        await poll(async () => sameLayout(await frame.boundingBox(), moved));
+        await note.focus();
+      });
+      await closeList();
+      const movedGrip = await toolbarGrip.boundingBox();
+      await move(a, movedGrip.x + 10, movedGrip.y + 10, view.width - movedGrip.x - 15, 150);
       await narrowViewport(280, 600);
       await checkCollapse();
       await cdp.send('Emulation.clearDeviceMetricsOverride');
@@ -2037,7 +2060,8 @@ try {
       await showList(hostB);
       assert.ok(sameLayout(await hostB.locator('.sidebar-frame').boundingBox(), moved));
       await poll(async () => (await paintAt(hostB, ...pointB)).join() === blue.join());
-      await button(hostB, '矩形').click();
+      await hostB.getByRole('button', { name: /^关闭标注/ }).click();
+      await button(hostB.getByRole('toolbar'), '矩形').click();
       await move(b, 130, pointB[1] + 80, 90, 45);
       await poll(async () => (await paintAt(hostB, pointB[0], pointB[1] + 80)).join() === blue.join());
       await button(hostB, '退出标注').click();
@@ -2051,7 +2075,7 @@ try {
       const corner = await frame.locator('.sidebar-resize.right').boundingBox();
       await move(a, corner.x + 6, corner.y + 6, -170, -350);
       const minimum = await frame.boundingBox();
-      assert.ok(sameLayout(minimum, { ...moved, width: 180, height: 240 }));
+      assert.ok(sameLayout(minimum, { ...moved, width: 180, height: 240 }), JSON.stringify({ minimum, moved }));
       for (const name of ['复制文字', '导出图文']) {
         await sidebar.getByRole('button', { name, exact: true }).click({ trial: true });
       }
