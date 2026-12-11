@@ -1,9 +1,10 @@
 import { t } from '../shared/i18n';
 import { Button, Separator, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@magpie-ui/react';
-import { ArrowUpRight, ChevronLeft, GripVertical, List, Pointer, Redo2, Ruler, Settings2, Square, Type, Undo2, X } from 'lucide-react';
+import { ArrowUpRight, GripVertical, List, Pointer, Redo2, Ruler, Settings2, Square, Type, Undo2, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ComponentProps, type PointerEvent } from 'react';
 
 import logoLight from '../../assets/icons/light/idle.svg?inline';
+import logoDark from '../../assets/icons/dark/idle.svg?inline';
 import type { Annotation, Comment, Point, Rect } from '../shared/annotations';
 import { Sidebar, type SidebarProps } from './Sidebar';
 import { SidebarFrame } from './SidebarFrame';
@@ -50,6 +51,8 @@ type Props = {
 };
 
 type FloatingPosition = Extract<ToolbarPosition, { kind: 'floating' }>;
+type DockBounds = { expanded: DOMRect; compact?: DOMRect };
+type DockPlacement = { position: FloatingPosition; compact?: { x: number; width: number } };
 const dockInset = 16;
 const dockSteps = new Map<string, Point>([
   ['ArrowLeft', { x: -24, y: 0 }], ['ArrowRight', { x: 24, y: 0 }],
@@ -84,16 +87,9 @@ export function App(props: Props) {
   const total = sidebar.drafts.reduce((count, draft) => count + draft.items.length, 0);
   const annotationCount = t('annotationList', props.items.length, total);
   const dock = useRef<HTMLDivElement>(null);
-  const grab = useRef<{ pointerId: number; origin: Point; bounds: DOMRect } | null>(null);
+  const brand = useRef<HTMLDivElement>(null);
+  const grab = useRef<{ pointerId: number; origin: Point; bounds: DockBounds } | null>(null);
   const [toolsOpen, setToolsOpen] = useState(true);
-  const focusToolbar = useRef(false);
-  useLayoutEffect(() => {
-    if (focusToolbar.current) {
-      focusToolbar.current = false;
-      dock.current?.querySelector<HTMLButtonElement>(toolsOpen ? '.toolbar-collapse' : '.toolbar-tab')?.focus({ preventScroll: true });
-    }
-  }, [toolsOpen]);
-
   useLayoutEffect(() => {
     const element = dock.current;
     if (!element) return;
@@ -104,19 +100,41 @@ export function App(props: Props) {
     return () => observer.disconnect();
   }, [props.tooltipContainer]);
 
-  function toggleToolbar() {
-    focusToolbar.current = true;
-    setToolsOpen(!toolsOpen);
-  }
-  const [dragPosition, setDragPosition] = useState<FloatingPosition | null>(null);
-  const position = dragPosition ?? settings.toolbarPosition;
+  const [dragPlacement, setDragPlacement] = useState<DockPlacement>();
+  const [savedPlacement, setSavedPlacement] = useState<DockPlacement>();
+  const position = dragPlacement?.position ?? settings.toolbarPosition;
+  const lastPlacement = dragPlacement ?? savedPlacement;
+  const compact = !toolsOpen && position.kind === 'floating' && position.x === lastPlacement?.position.x && position.y === lastPlacement.position.y
+    ? lastPlacement?.compact : undefined;
   const opensAbove = position.kind === 'floating' ? position.y >= 0.5 : position.kind === 'bottom';
   const tipPlacement: TipPlacement = { container: props.tooltipContainer, side: opensAbove ? 'top' : 'bottom' };
   const floatingStyle = position.kind === 'floating' ? {
-    left: `calc(${dockInset}px + (100% - ${2 * dockInset}px) * ${position.x})`,
+    left: compact
+      ? `calc(${dockInset}px + (100% - ${2 * dockInset + compact.width}px) * ${compact.x})`
+      : `calc(${dockInset}px + (100% - ${2 * dockInset}px) * ${position.x})`,
     top: `calc(${dockInset}px + (100% - ${2 * dockInset}px) * ${position.y})`,
-    transform: `translate(${-100 * position.x}%, ${-100 * position.y}%)`,
+    transform: `translate(${compact ? 0 : -100 * position.x}%, ${-100 * position.y}%)`,
   } : undefined;
+
+  function dockBounds(): DockBounds | undefined {
+    if (!dock.current) return;
+    return { expanded: dock.current.getBoundingClientRect(), compact: toolsOpen ? undefined : brand.current?.getBoundingClientRect() };
+  }
+
+  function moveDock(bounds: DockBounds, dx: number, dy: number): DockPlacement {
+    const visible = bounds.compact ?? bounds.expanded;
+    const left = visible.left + dx;
+    const top = visible.top + dy;
+    return {
+      position: floatingAt(bounds.expanded, left, top),
+      compact: bounds.compact ? { x: floatingAt(visible, left, top).x, width: visible.width } : undefined,
+    };
+  }
+
+  function savePlacement(next: DockPlacement) {
+    setSavedPlacement(next.compact ? next : undefined);
+    updateSettings({ toolbarPosition: next.position });
+  }
 
   function dragTo(event: PointerEvent) {
     const start = grab.current;
@@ -124,53 +142,73 @@ export function App(props: Props) {
     const dx = event.clientX - start.origin.x;
     const dy = event.clientY - start.origin.y;
     if (Math.hypot(dx, dy) < 3) return null;
-    return floatingAt(start.bounds, start.bounds.left + dx, start.bounds.top + dy);
+    return moveDock(start.bounds, dx, dy);
   }
+
+  const grip = (
+    <ToolbarButton placement={tipPlacement} className="dock-grip" variant="ghost" size="icon" aria-label={t('moveToolbar')} tip={t('moveToolbarTip')}
+      onPointerDown={event => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        const bounds = dockBounds();
+        if (!bounds) return;
+        grab.current = { pointerId: event.pointerId, origin: { x: event.clientX, y: event.clientY }, bounds };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={event => { if (grab.current?.pointerId === event.pointerId) setDragPlacement(dragTo(event) ?? undefined); }}
+      onPointerUp={event => {
+        const next = dragTo(event);
+        if (next) savePlacement(next);
+      }}
+      onLostPointerCapture={() => { grab.current = null; setDragPlacement(undefined); }}
+      onKeyDown={event => {
+        const step = dockSteps.get(event.key);
+        const bounds = step && dockBounds();
+        if (!step || !bounds) return;
+        event.preventDefault();
+        savePlacement(moveDock(bounds, step.x, step.y));
+      }}><GripVertical size={12} /></ToolbarButton>
+  );
+  const toggleLabel = t(toolsOpen ? 'hideToolbar' : 'showToolbar');
 
   return <>
   <div ref={dock} className="dock" data-position={position.kind} data-panels={opensAbove ? 'above' : 'below'} style={floatingStyle}>
-    {!toolsOpen && <button type="button" className="toolbar-tab" aria-label={t('showToolbar')} onClick={toggleToolbar}>
-      <img src={logoLight} width={24} height={24} alt="" />AnnoToAI
-    </button>}
     <TooltipProvider delayDuration={350} disableHoverableContent>
-      <div className="toolbar" role="toolbar" aria-label={t('toolbar')} hidden={!toolsOpen}>
-        <ToolbarButton placement={tipPlacement} className="toolbar-collapse" variant="ghost" size="icon" aria-label={t('hideToolbar')}
-          tip={t('hideToolbar')} onClick={toggleToolbar}><ChevronLeft size={16} /></ToolbarButton>
-        <ToolbarButton placement={tipPlacement} className="dock-grip" variant="ghost" size="icon" aria-label={t('moveToolbar')} tip={t('moveToolbarTip')}
-          onPointerDown={event => {
-            if (!dock.current || event.button !== 0 || !event.isPrimary) return;
-            grab.current = { pointerId: event.pointerId, origin: { x: event.clientX, y: event.clientY }, bounds: dock.current.getBoundingClientRect() };
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }}
-          onPointerMove={event => { if (grab.current?.pointerId === event.pointerId) setDragPosition(dragTo(event)); }}
-          onPointerUp={event => {
-            const next = dragTo(event);
-            if (next) updateSettings({ toolbarPosition: next });
-          }}
-          onLostPointerCapture={() => { grab.current = null; setDragPosition(null); }}
-          onKeyDown={event => {
-            const step = dockSteps.get(event.key);
-            if (!step || !dock.current) return;
-            event.preventDefault();
-            const bounds = dock.current.getBoundingClientRect();
-            updateSettings({ toolbarPosition: floatingAt(bounds, bounds.left + step.x, bounds.top + step.y) });
-          }}><GripVertical size={16} /></ToolbarButton>
-        {tools.map(({ id, label, icon: Icon, tip }) =>
-          <ToolbarButton placement={tipPlacement} key={id} variant="ghost" size="icon" aria-label={label} tip={tip} aria-pressed={tool === id}
-            onClick={() => choose(id)}><Icon size={18} /></ToolbarButton>)}
-        <ToolbarButton placement={tipPlacement} size="icon" variant="ghost" aria-label={t('undo')} tip={t('undoTip')} disabled={busy || !props.canUndo} onClick={props.undo}><Undo2 size={16} /></ToolbarButton>
-        <ToolbarButton placement={tipPlacement} size="icon" variant="ghost" aria-label={t('redo')} tip={t('redoTip')} disabled={busy || !props.canRedo} onClick={props.redo}><Redo2 size={16} /></ToolbarButton>
-        <Separator decorative orientation="vertical" />
-        <ToolbarButton placement={tipPlacement} className="annotation-count" variant="secondary" size="icon" aria-label={annotationCount}
-          tip={annotationCount} aria-expanded={sidebar.open && !settingsOpen} onClick={sidebar.toggle}>
-          <List size={16} /><span className="annotation-count-value" aria-hidden="true">{props.items.length}<span className="annotation-count-divider">｜</span><span className="annotation-count-total">{total}</span></span>
-        </ToolbarButton>
-        <Separator decorative orientation="vertical" />
-        <div className="toolbar-end">
-          <ToolbarButton placement={tipPlacement} className="settings-toggle" variant="ghost" size="icon" aria-label={t('settings')}
-            tip={settingsOpen ? t('closeSettings') : t('settingsTip')} aria-expanded={settingsOpen} onClick={toggleSettings}><Settings2 size={18} /></ToolbarButton>
-          <ToolbarButton placement={tipPlacement} variant="ghost" size="icon" aria-label={t('exit')} tip={t('exitTip')} onClick={exit}><X size={18} /></ToolbarButton>
+      <div className="toolbar" role={toolsOpen ? 'toolbar' : undefined} aria-label={toolsOpen ? t('toolbar') : undefined}
+        data-expanded={toolsOpen}>
+        <div ref={brand} className="toolbar-brand">
+          {grip}
+          <ToolbarButton placement={tipPlacement} className="toolbar-toggle" variant="ghost" size="icon"
+            aria-label={toggleLabel} aria-expanded={toolsOpen} tip={toggleLabel}
+            onClick={() => {
+              setSavedPlacement(undefined);
+              setToolsOpen(open => !open);
+            }}>
+            <picture>
+              <source media={toolsOpen ? '(prefers-color-scheme: dark)' : '(prefers-color-scheme: light)'} srcSet={logoDark} />
+              <img src={logoLight} width={24} height={24} alt="" />
+            </picture>
+            {!toolsOpen && <span>AnnoToAI</span>}
+          </ToolbarButton>
         </div>
+        <div className="toolbar-tools" inert={!toolsOpen}>
+          {tools.map(({ id, label, icon: Icon, tip }) =>
+            <ToolbarButton placement={tipPlacement} key={id} variant="ghost" size="icon" aria-label={label} tip={tip} aria-pressed={tool === id}
+              onClick={() => choose(id)}><Icon size={18} /></ToolbarButton>)}
+          <ToolbarButton placement={tipPlacement} size="icon" variant="ghost" aria-label={t('undo')} tip={t('undoTip')} disabled={busy || !props.canUndo} onClick={props.undo}><Undo2 size={16} /></ToolbarButton>
+          <ToolbarButton placement={tipPlacement} size="icon" variant="ghost" aria-label={t('redo')} tip={t('redoTip')} disabled={busy || !props.canRedo} onClick={props.redo}><Redo2 size={16} /></ToolbarButton>
+          <Separator decorative orientation="vertical" />
+          <ToolbarButton placement={tipPlacement} className="annotation-count" variant="secondary" size="icon" aria-label={annotationCount}
+            tip={annotationCount} aria-expanded={sidebar.open && !settingsOpen} onClick={sidebar.toggle}>
+            <List size={16} /><span className="annotation-count-value" aria-hidden="true">{props.items.length}<span className="annotation-count-divider">｜</span><span className="annotation-count-total">{total}</span></span>
+          </ToolbarButton>
+          <Separator decorative orientation="vertical" />
+          <div className="toolbar-end">
+            <ToolbarButton placement={tipPlacement} className="settings-toggle" variant="ghost" size="icon" aria-label={t('settings')}
+              tip={settingsOpen ? t('closeSettings') : t('settingsTip')} aria-expanded={settingsOpen} onClick={toggleSettings}><Settings2 size={18} /></ToolbarButton>
+            <ToolbarButton placement={tipPlacement} variant="ghost" size="icon" aria-label={t('exit')} tip={t('exitTip')} onClick={exit}><X size={18} /></ToolbarButton>
+          </div>
+        </div>
+        <div className="toolbar-trailing" inert={!toolsOpen}>{grip}</div>
       </div>
     </TooltipProvider>
     <div className="dock-panels">
@@ -183,7 +221,7 @@ export function App(props: Props) {
     {settingsOpen && <SettingsPanel settings={settings} updateSettings={updateSettings}
       close={() => {
         toggleSettings();
-        dock.current?.querySelector<HTMLButtonElement>(toolsOpen ? '.settings-toggle' : '.toolbar-tab')?.focus({ preventScroll: true });
+        dock.current?.querySelector<HTMLButtonElement>(toolsOpen ? '.settings-toggle' : '.toolbar-toggle')?.focus({ preventScroll: true });
       }} />}
   </SidebarFrame>
   {editing && <CommentEditor key={editing.id} comment={editing} anchor={props.commentAnchor} container={props.tooltipContainer}

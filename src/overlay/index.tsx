@@ -645,10 +645,15 @@ function open(initialTool: Tool = defaultTool) {
     if (event.key === 'Escape') {
       event.preventDefault();
       lastCanvasClick = undefined;
+      const popup = content.querySelector<HTMLDialogElement>('.sidebar-popover[open]');
+      if (popup && !editing && !settingsOpen) {
+        popup.dispatchEvent(new Event('cancel', { cancelable: true }));
+        return;
+      }
       if (editing) finishNote(null);
       else if (settingsOpen) {
         toggleSettings();
-        shadow.querySelector<HTMLButtonElement>('.toolbar-tab, .toolbar:not([hidden]) .settings-toggle')?.focus({ preventScroll: true });
+        shadow.querySelector<HTMLButtonElement>('.toolbar[data-expanded="false"] .toolbar-toggle, .toolbar[data-expanded="true"] .settings-toggle')?.focus({ preventScroll: true });
       }
       else if (sidebarOpen) {
         toggleSidebar();

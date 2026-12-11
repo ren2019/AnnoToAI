@@ -1,6 +1,6 @@
 import { Button, Checkbox } from '@magpie-ui/react';
 import { ChevronRight, Ellipsis, ExternalLink, Pencil, X } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { isComment, numbered, type Annotation, type Comment } from '../shared/annotations';
 import type { Draft, DraftDeletion } from '../shared/drafts';
 import { t } from '../shared/i18n';
@@ -30,6 +30,10 @@ export type SidebarProps = {
   copyPath?: () => void;
 };
 
+type PageAction =
+  | { kind: 'menu'; url: string; top: number }
+  | { kind: 'confirm'; pages: DraftDeletion[]; label: string; prompt: string; url?: string };
+
 export function Sidebar(props: SidebarProps & { busy: boolean }) {
   const { drafts, route, title, selected, busy } = props;
   const [expanded, setExpanded] = useState(new Map<string, boolean>());
@@ -50,8 +54,18 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
     setExpanded(previous => new Map(previous).set(route, true));
     setHandledReveal(props.reveal);
   }, [revealing, route, props.reveal]);
-  const [menu, setMenu] = useState<string>();
-  const [confirmation, setConfirmation] = useState<{ pages: DraftDeletion[]; label: string; prompt: string; url?: string }>();
+  const [action, setAction] = useState<PageAction>();
+  if (!props.open && action) setAction(undefined);
+  const confirmation = action?.kind === 'confirm' ? action : undefined;
+  const menuPage = action?.kind === 'menu' ? drafts.find(page => page.url === action.url) : undefined;
+  const promptId = useId();
+  const popup = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    if (action) popup.current?.querySelector('button')?.focus({ preventScroll: true });
+  }, [action]);
   const selectedPages = drafts.filter(page => selected.has(page.url));
   const selectedCount = selectedPages.length;
   const allSelected = selectedCount > 0 && selectedCount === drafts.length;
@@ -60,7 +74,8 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
 
   function confirm(pages: Draft[], page?: Draft) {
     const count = pages.reduce((total, draft) => total + draft.items.length, 0);
-    setConfirmation({
+    setAction({
+      kind: 'confirm',
       pages: pages.map(draft => ({ url: draft.url, ids: draft.items.map(item => item.id) })),
       label: page ? t('clearPage') : deleteLabel,
       prompt: page ? t('confirmClearPage', page.title || page.url, count) : t('confirmDeleteSelected', pages.length, count),
@@ -68,27 +83,21 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
     });
   }
 
-  const confirmUI = confirmation && <div className="sidebar-confirm" role="group" aria-label={confirmation.label}>
-    <p>{confirmation.prompt}</p>
-    <div className="sidebar-page-actions">
-      <Button size="sm" variant="outline" onClick={() => setConfirmation(undefined)}>{t('cancel')}</Button>
-      <Button size="sm" disabled={busy || props.editing} onClick={() => {
-        props.clear(confirmation.pages, confirmation.url !== undefined);
-        setConfirmation(undefined);
-      }}>{t('confirmClear')}</Button>
-    </div>
-  </div>;
+  function dismiss() {
+    setAction(undefined);
+    trigger.current?.focus({ preventScroll: true });
+  }
 
   function togglePage(url: string, visible: boolean) {
     setExpanded(previous => new Map(previous).set(url, !visible));
   }
 
-  return <aside className="annotation-sidebar" aria-label={t('annotationSidebar')} hidden={!props.open}>
+  return <aside ref={sidebar} className="annotation-sidebar" aria-label={t('annotationSidebar')} hidden={!props.open}>
     <header className="sidebar-header">
       <h2>{t('annotationSidebar')}</h2>
       <Button size="icon" variant="ghost" aria-label={t('closeList')} onClick={props.toggle}><X size={17} /></Button>
     </header>
-    <div ref={scrolling} className="sidebar-pages">
+    <div ref={scrolling} className="sidebar-pages" onScroll={() => { if (action?.kind === 'menu') dismiss(); }}>
       {pages.map(page => {
         const { url, items } = page;
         const name = page.title || url;
@@ -106,13 +115,15 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
             </Button>
             {current && <span className="sidebar-current">{t('currentPage')}</span>}
             <span className="sidebar-count" title={t('annotationCount', items.length)} aria-label={t('annotationCount', items.length)}>{items.length}</span>
-            {'revision' in page && <Button size="icon" variant="ghost" aria-label={t('pageActions', name)} aria-expanded={menu === url}
-              disabled={busy} onClick={() => setMenu(menu === url ? undefined : url)}><Ellipsis size={16} /></Button>}
+            {'revision' in page && <Button size="icon" variant="ghost" aria-label={t('pageActions', name)}
+              aria-expanded={action?.kind === 'menu' && action.url === url} disabled={busy}
+              onClick={event => {
+                if (action?.kind === 'menu' && action.url === url) return dismiss();
+                trigger.current = event.currentTarget;
+                const panelTop = sidebar.current?.getBoundingClientRect().top ?? 0;
+                setAction({ kind: 'menu', url, top: event.currentTarget.getBoundingClientRect().bottom - panelTop });
+              }}><Ellipsis size={16} /></Button>}
           </div>
-          {'revision' in page && menu === url && <div className="sidebar-page-actions">
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { confirm([page], page); setMenu(undefined); }}>{t('clearPage')}</Button>
-          </div>}
-          {confirmation?.url === url && confirmUI}
           {visible && <div className="sidebar-page-body">
             {!items.length && <p className="sidebar-empty">{t('emptyPage')}</p>}
             {!current && <Button className="sidebar-open-page" size="sm" variant="ghost" disabled={busy} onClick={() => props.openPage(url)}>
@@ -151,11 +162,32 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
         <Button size="sm" variant="outline" disabled={busy || props.editing || !selectedCount} onClick={props.copy}>{t('copyText')}</Button>
         <Button size="sm" disabled={busy || props.editing || !selectedCount} onClick={props.save}>{t('exportScreenshots')}</Button>
       </div>
-      <Button size="sm" variant="outline" disabled={busy || props.editing || !selectedCount} onClick={() => confirm(selectedPages)}>{deleteLabel}</Button>
-      {!confirmation?.url && confirmUI}
+      <Button size="sm" variant="outline" disabled={busy || props.editing || !selectedCount} onClick={event => {
+        trigger.current = event.currentTarget;
+        confirm(selectedPages);
+      }}>{deleteLabel}</Button>
       {props.status && <div className="sidebar-status" role="status">{props.status}
         {props.copyPath && <Button size="sm" variant="outline" onClick={props.copyPath}>{t('copyPath')}</Button>}
       </div>}
     </footer>
+    {props.open && action && (confirmation || menuPage) && <dialog ref={popup} open className={confirmation ? 'sidebar-popover sidebar-confirm' : 'sidebar-popover sidebar-menu'}
+      style={action.kind === 'menu' ? { top: `min(${action.top}px, 100% - 48px)` } : undefined}
+      aria-label={confirmation?.label ?? t('pageActions', menuPage?.title || menuPage?.url || '')}
+      aria-describedby={confirmation ? promptId : undefined}
+      onCancel={event => { event.preventDefault(); dismiss(); }}>
+      {menuPage && <Button size="sm" variant="ghost" disabled={busy || props.editing}
+        onClick={() => confirm([menuPage], menuPage)}>{t('clearPage')}</Button>}
+      {confirmation && <>
+        <p id={promptId}>{confirmation.prompt}</p>
+        <div className="sidebar-confirm-actions">
+          <Button size="sm" variant="outline" onClick={dismiss}>{t('cancel')}</Button>
+          <Button size="sm" variant="destructive" disabled={busy || props.editing} onClick={() => {
+            props.clear(confirmation.pages, confirmation.url !== undefined);
+            dismiss();
+          }}>{t('confirmClear')}</Button>
+        </div>
+      </>}
+    </dialog>}
+
   </aside>;
 }

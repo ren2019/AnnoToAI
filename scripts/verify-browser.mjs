@@ -181,8 +181,7 @@ try {
         english ? ['Numbered callout', 'Click', 'Text'] : ['編號', '點擊', '文字']);
       await button(english ? 'Clear comment history' : '清除評論歷史').click();
       await host.getByText(english ? 'Comment history cleared' : '評論歷史已清除', { exact: true }).waitFor();
-      const aboutPanel = host.locator('details').filter({ hasText: english ? 'About AnnoToAI' : '關於 AnnoToAI' });
-      await aboutPanel.locator('summary').click();
+      const aboutPanel = host.locator('.settings-about');
       await aboutPanel.getByText(english ? 'Show AI exactly where.' : '就這裡，標給 AI 看。').waitFor();
       await poll(() => aboutPanel.locator('picture img').evaluate(img => img.naturalWidth));
       await pressEscape();
@@ -378,8 +377,12 @@ try {
     });
     const settings = host.getByRole('button', { name: '设置', exact: true });
     const toolbar = host.getByRole('toolbar');
+    const brand = host.locator('.toolbar-brand');
+    const logo = brand.locator('img');
+    const currentIcon = () => logo.evaluate(img => img.currentSrc);
+    const foldedBackground = () => brand.evaluate(node => getComputedStyle(node).backgroundColor);
     const settingsPanel = host.getByRole('complementary', { name: '设置' });
-    const about = settingsPanel.locator('details').filter({ hasText: '关于 AnnoToAI' });
+    const about = settingsPanel.locator('.settings-about');
     const position = settingsPanel.getByRole('combobox', { name: '工具栏位置' });
     const iconPath = async (theme, state) => poll(() => worker.evaluate(async ({ tabId, theme, state }) => {
       const path = globalThis.readToolbarIcon(tabId);
@@ -393,15 +396,16 @@ try {
       await iconPath('light', 'active');
       assert.equal(await worker.evaluate(tabId => chrome.action.getTitle({ tabId }), tabId), 'AnnoToAI · 退出标注');
       const buttons = [
-        ['收起工具栏', '收起工具栏'], ['移动工具栏', '拖动手柄'], ['点击', '正常操作网页'], ['矩形', '拖动框出'],
+        ['移动工具栏', '拖动手柄'], ['收起工具栏', '收起工具栏'], ['点击', '正常操作网页'], ['矩形', '拖动框出'],
         ['箭头', '从起点拖到'], ['编号', '添加编号'], ['文字', '添加不带编号的评论'], ['关系', '测量关系'],
         ['撤销', '撤销上一步'], ['重做', '恢复撤销'], ['标注清单 · 本页 0 条 · 总计 0 条', '本页 0 条 · 总计 0 条'],
-        ['设置', '调整工具栏位置'], ['退出标注', '草稿保留'],
+        ['设置', '调整工具栏位置'], ['退出标注', '草稿保留'], ['移动工具栏', '拖动手柄'],
       ];
       assert.deepEqual(await toolbar.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))),
         buttons.map(([name]) => name));
-      for (const [name, hint] of buttons) {
-        const bounds = await toolbar.getByRole('button', { name, exact: true }).boundingBox();
+      for (const [index, [name, hint]] of buttons.entries()) {
+        const target = toolbar.getByRole('button', { name, exact: true });
+        const bounds = await (index === buttons.length - 1 ? target.last() : target.first()).boundingBox();
         await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
         await host.locator('.toolbar-tip').filter({ hasText: hint }).waitFor();
       }
@@ -415,10 +419,10 @@ try {
       await settings.click();
       assert.equal(await settings.getAttribute('aria-expanded'), 'true');
       assert.notEqual(await settings.evaluate(node => getComputedStyle(node).color), closedColor);
-      assert.equal(await settings.evaluate(node => getComputedStyle(node).borderTopColor), 'rgb(232, 64, 74)');
+      assert.equal(await settings.evaluate(node => getComputedStyle(node).borderTopColor), 'rgb(79, 70, 229)');
       const pageCount = context.pages().length;
       await about.getByText(`v${manifest.version}`, { exact: true }).waitFor();
-      await about.locator('summary').click();
+      assert.equal(await about.evaluate(node => node === node.parentElement.firstElementChild), true);
       await about.getByText('就这儿，标给 AI 看。', { exact: true }).waitFor();
       await poll(() => about.locator('picture img').evaluate(img => img.naturalWidth));
       assert.equal(context.pages().length, pageCount);
@@ -445,21 +449,43 @@ try {
       try {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 760, deviceScaleFactor: 2, mobile: false });
         await page.waitForFunction(() => innerWidth === 360);
-        await about.locator('summary').click();
         await sourceLink.waitFor();
         const bounds = await settingsPanel.boundingBox();
         assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 360);
+        assert.equal(await settingsPanel.locator('.settings-body').evaluate(node => node.scrollWidth <= node.clientWidth), true);
         await page.screenshot({ path: resolve(out, 'toolbar-about-narrow.png') });
       } finally {
         await cdp.send('Emulation.clearDeviceMetricsOverride');
         await cdp.detach();
       }
       await position.selectOption('bottom');
+      const lightToolbar = await toolbar.evaluate(node => getComputedStyle(node).backgroundColor);
+      const lightIcon = await currentIcon();
       await page.emulateMedia({ colorScheme: 'dark' });
       await iconPath('dark', 'active');
-      await poll(async () => (await settings.evaluate(node => getComputedStyle(node).borderTopColor)) === 'rgb(93, 225, 194)');
+      await poll(async () => (await settings.evaluate(node => getComputedStyle(node).borderTopColor)) === 'rgb(165, 180, 252)');
+      assert.notEqual(await toolbar.evaluate(node => getComputedStyle(node).backgroundColor), lightToolbar);
+      const darkIcon = await poll(async () => {
+        const icon = await currentIcon();
+        return icon && icon !== lightIcon && icon;
+      });
       await pressEscape();
       assert.equal(await settings.getAttribute('aria-expanded'), 'false');
+      await toolbar.getByRole('button', { name: '收起工具栏' }).click();
+      const expand = host.getByRole('button', { name: '展开工具栏' });
+      await page.mouse.move(500, 400);
+      assert.equal(await foldedBackground(), 'rgb(255, 255, 255)');
+      assert.equal(await expand.evaluate(node => getComputedStyle(node).color), 'rgb(34, 42, 57)');
+      await poll(async () => (await currentIcon()) === lightIcon);
+      await brand.screenshot({ path: resolve(out, 'toolbar-folded-light.png') });
+      await page.emulateMedia({ colorScheme: 'light' });
+      await poll(async () => (await foldedBackground()) === 'rgb(34, 42, 57)');
+      assert.equal(await expand.evaluate(node => getComputedStyle(node).color), 'rgb(255, 255, 255)');
+      await poll(async () => (await currentIcon()) === darkIcon);
+      await brand.screenshot({ path: resolve(out, 'toolbar-folded-dark.png') });
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await iconPath('dark', 'active');
+      await expand.click();
       await host.getByRole('button', { name: '退出标注' }).click();
       await host.waitFor({ state: 'detached' });
       await iconPath('dark', 'idle');
@@ -502,10 +528,25 @@ try {
       }
       await choosePage(title).check();
     };
+    const sidebarGeometry = () => sidebar.evaluate(node => [
+      node, node.querySelector('.sidebar-pages'), node.querySelector('.sidebar-footer'),
+    ].map(element => ({ bounds: element.getBoundingClientRect().toJSON(), scroll: element.scrollTop })));
     const confirmClear = async title => {
-      await sidebar.getByRole('button', { name: '更多操作 ' + title, exact: true }).click();
-      await sidebar.getByRole('button', { name: '清空该页标注', exact: true }).click();
-      await sidebar.getByRole('button', { name: '确认清空', exact: true }).click();
+      const trigger = sidebar.getByRole('button', { name: '更多操作 ' + title, exact: true });
+      await trigger.scrollIntoViewIfNeeded();
+      const before = await sidebarGeometry();
+      await trigger.click();
+      await button('清空该页标注').click();
+      const dialog = host.getByRole('dialog', { name: '清空该页标注', exact: true });
+      await dialog.waitFor();
+      assert.deepEqual(await sidebarGeometry(), before);
+      await pressEscape();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.deepEqual(await sidebarGeometry(), before);
+      assert.equal(await trigger.evaluate(node => node.getRootNode().activeElement === node), true);
+      await trigger.click();
+      await button('清空该页标注').click();
+      await dialog.getByRole('button', { name: '确认清空', exact: true }).click();
     };
     const move = async (selector, click = false) => {
       const r = await page.locator(selector).first().boundingBox();
@@ -625,7 +666,7 @@ try {
         assert.equal(json.items[1].target, null);
         const looseBytes = (await Promise.all(files.map(file => readFile(resolve(base, loose, file))))).reduce((sum, file) => sum + file.length, 0);
         await button('设置').click();
-        await host.getByRole('radio', { name: 'ZIP' }).click();
+        await host.getByRole('combobox', { name: '另存形态' }).selectOption('zip');
         await pressEscape();
         const zipStart = performance.now();
         await exportPages();
@@ -643,7 +684,7 @@ try {
         if (['04', '05', '06', '07'].includes(process.env.ANNOTOAI_STAGE)) await inject();
         else await button('设置').waitFor();
         await button('设置').click();
-        assert.equal(await host.getByRole('radio', { name: 'ZIP' }).isChecked(), true);
+        assert.equal(await host.getByRole('combobox', { name: '另存形态' }).inputValue(), 'zip');
         return { looseBytes, looseMs, zipBytes: (await readFile(zip)).length, zipMs };
       });
     }
@@ -909,7 +950,7 @@ try {
         await host.getByRole('checkbox', { name: '另存后复制路径' }).check();
         const paths = [];
         for (const [radio, suffix] of [['散文件', '/changes.json'], ['ZIP', '']]) {
-          await host.getByRole('radio', { name: radio }).click();
+          await host.getByRole('combobox', { name: '另存形态' }).selectOption({ label: radio });
           await pressEscape();
           await exportPages();
           await host.getByText('已复制绝对路径', { exact: false }).waitFor({ timeout: 12000 });
@@ -995,7 +1036,7 @@ try {
         await page.bringToFront();
         await inject();
         await button('设置').click();
-        await host.getByRole('radio', { name: '散文件' }).click();
+        await host.getByRole('combobox', { name: '另存形态' }).selectOption('files');
         await pressEscape();
         await showSidebar();
         await choosePage('Page B').check();
@@ -1122,7 +1163,7 @@ try {
         assert.equal(active, page.url());
         await b.evaluate(() => { document.body.style.background = 'rgb(229, 214, 246)'; });
         await button('设置').click();
-        await host.getByRole('radio', { name: 'ZIP' }).click();
+        await host.getByRole('combobox', { name: '另存形态' }).selectOption('zip');
         await pressEscape();
         await showSidebar();
         assert.equal(await choosePage('Page B').isChecked(), true);
@@ -1262,7 +1303,7 @@ try {
         await note('125% anchored');
         await selectOnly('Responsive host');
         await button('设置').click();
-        await host.getByRole('radio', { name: 'ZIP' }).click();
+        await host.getByRole('combobox', { name: '另存形态' }).selectOption('zip');
         const pathSetting = host.getByRole('checkbox', { name: '另存后复制路径' });
         if (await pathSetting.isChecked()) await pathSetting.uncheck();
         await pressEscape();
@@ -1389,7 +1430,26 @@ try {
       const viewport = await page.evaluate(() => innerWidth);
       await showSidebar();
       assert.equal(await count.getAttribute('aria-expanded'), 'true');
-      assert.equal(await list.locator('.annotation-row').filter({ hasText: 'Edited numbered note' }).locator('.list-number').innerText(), '1');
+      const number = list.locator('.annotation-row').filter({ hasText: 'Edited numbered note' }).locator('.list-number');
+      assert.equal(await number.innerText(), '1');
+      const numberColors = () => number.evaluate(node => {
+        const { color, backgroundColor } = getComputedStyle(node);
+        return { color, backgroundColor };
+      });
+      const baseline = await numberColors();
+      assert.notEqual(baseline.backgroundColor, 'rgb(165, 31, 50)');
+      const inkPoint = [card.x + 2, card.y - 19];
+      await button('设置').click();
+      const colorInput = host.locator('input[type="color"]');
+      await colorInput.fill('#186ec2');
+      await poll(async () => (await pixel(...inkPoint)).join() === '24,110,194,255');
+      await button('关闭设置').click();
+      await number.waitFor();
+      assert.deepEqual(await numberColors(), baseline);
+      await button('设置').click();
+      await colorInput.fill('#e8404a');
+      await button('关闭设置').click();
+      await number.waitFor();
       assert.equal(await list.locator('.annotation-row').filter({ hasText: 'Anchored text' }).locator('.list-number').count(), 0);
       await button('删除 Edited numbered note').click();
       await poll(async () => (await pixel(...labelPoint))[0] === 165);
@@ -1416,7 +1476,7 @@ try {
       assert.ok(Math.abs((await list.boundingBox()).x - sideBounds.x) <= 2);
       await hideSidebar();
 
-      const grip = button('移动工具栏');
+      const grip = button('移动工具栏').last();
       const start = await toolbar.boundingBox();
       const handle = await grip.boundingBox();
       await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
@@ -1891,10 +1951,13 @@ try {
         await sidebar.getByText('已选 1 页', { exact: true }).waitFor();
         await selectAll.click();
         await choosePage('Page B').uncheck();
+        const beforeConfirm = await sidebarGeometry();
         await button('删除所选标注').click();
-        const confirmPartial = sidebar.getByRole('group', { name: '删除所选标注', exact: true });
+        const confirmPartial = host.getByRole('dialog', { name: '删除所选标注', exact: true });
         await confirmPartial.getByText('清除这 2 个页面的 2 条标注？', { exact: true }).waitFor();
+        assert.deepEqual(await sidebarGeometry(), beforeConfirm);
         await confirmPartial.getByRole('button', { name: '取消' }).click();
+        assert.deepEqual(await sidebarGeometry(), beforeConfirm);
         await sidebar.getByText('已选 2 页', { exact: true }).waitFor();
         assert.deepEqual(await stored(scope), original.map(note => [note]));
         assert.equal(await button('复制文字').isEnabled(), true);
@@ -1923,7 +1986,7 @@ try {
         await countIs(1, 3);
         await selectAll.click();
         await button('清除全部标注').click();
-        const confirmAll = sidebar.getByRole('group', { name: '清除全部标注', exact: true });
+        const confirmAll = host.getByRole('dialog', { name: '清除全部标注', exact: true });
         await confirmAll.getByText('清除这 3 个页面的 3 条标注？', { exact: true }).waitFor();
         await confirmAll.getByRole('button', { name: '确认清空' }).click();
         await countIs(0, 0);
@@ -2080,6 +2143,7 @@ try {
 
       await a.bringToFront();
       await a.goto(origin + '/layout-a');
+      await a.emulateMedia({ colorScheme: 'light' });
       await inject(a);
       await button(hostA, '矩形').click();
       for (let i = 0; i < 22; i++) await move(a, 110, pointA[1] + i * 5, 110, 40);
@@ -2115,7 +2179,7 @@ try {
       const target = settings.getByRole('textbox', { name: '标签页 URL 或匹配模式' });
       const address = 'https://example.com/workspace/annotations/*';
       await target.fill(address);
-      assert.ok((await target.boundingBox()).width >= 285);
+      assert.ok(await target.evaluate(input => input.offsetWidth >= input.parentElement.clientWidth - 1));
       const colorInput = settings.locator('input[type="color"]');
       assert.equal(await colorInput.inputValue(), '#e8404a');
       await colorInput.fill('#186ec2');
@@ -2158,12 +2222,18 @@ try {
       const note = button(hostA, '展开工具栏');
       const checkCollapse = async (whileCollapsed = async () => {}) => {
         const expanded = await toolbar.boundingBox();
+        const logo = hostA.locator('.toolbar-toggle img');
+        const expandedLogo = await logo.boundingBox();
+        const expandedIcon = await logo.evaluate(img => img.currentSrc);
         await button(hostA, '收起工具栏').click();
         await toolbar.waitFor({ state: 'hidden' });
         assert.equal(await note.innerText(), 'AnnoToAI');
-        assert.equal(await note.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(165, 31, 50)');
+        await poll(async () => (await logo.evaluate(img => img.currentSrc)) !== expandedIcon);
+        assert.equal(await note.evaluate(node => getComputedStyle(node).color), 'rgb(255, 255, 255)');
+        assert.equal(await hostA.locator('.toolbar-brand').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(34, 42, 57)');
         assert.equal(await note.evaluate(node => node.getRootNode().activeElement === node), true);
-        assert.ok(Math.abs((await note.boundingBox()).x - expanded.x) < 1);
+        assert.ok(sameLayout(await logo.boundingBox(), expandedLogo));
+        assert.equal((await hostA.locator('.toolbar-brand').boundingBox()).height, expanded.height);
         await whileCollapsed(expanded);
         await a.keyboard.press('Enter');
         await toolbar.waitFor();
@@ -2182,10 +2252,14 @@ try {
         await sidebar.waitFor({ state: 'hidden' });
         await checkCollapse();
       }
-      const toolbarGrip = button(hostA, '移动工具栏');
+      const toolbarGrip = button(hostA, '移动工具栏').first();
+      const rightGrip = button(hostA, '移动工具栏').last();
+      assert.equal(await button(hostA, '移动工具栏').count(), 2);
+      assert.equal((await toolbarGrip.boundingBox()).width, 12);
+      assert.equal((await rightGrip.boundingBox()).width, 12);
       const grip = await toolbarGrip.boundingBox();
       const floating = await toolbar.boundingBox();
-      await move(a, grip.x + 10, grip.y + 10, 155 - floating.x, 220 - floating.y);
+      await move(a, grip.x + grip.width / 2, grip.y + grip.height / 2, 155 - floating.x, 220 - floating.y);
       await showList(hostA);
       await checkCollapse(async expanded => {
         const title = await sidebar.getByRole('heading').boundingBox();
@@ -2203,10 +2277,29 @@ try {
         await note.focus();
       });
       await closeList();
+      await button(hostA, '收起工具栏').click();
+      const compact = hostA.locator('.toolbar-brand');
+      const collapsed = await compact.boundingBox();
+      const compactGrip = await toolbarGrip.boundingBox();
+      assert.equal(await button(hostA, '移动工具栏').count(), 1);
+      await move(a, compactGrip.x + compactGrip.width / 2, compactGrip.y + compactGrip.height / 2, 48, 40);
+      const dragged = await compact.boundingBox();
+      assert.ok(Math.abs(dragged.x - collapsed.x - 48) <= 1);
+      assert.ok(Math.abs(dragged.y - collapsed.y - 40) <= 1);
+      await note.click();
+      assert.ok(sameLayout(await toolbar.boundingBox(), { ...floating, x: dragged.x, y: dragged.y }));
       const movedGrip = await toolbarGrip.boundingBox();
-      await move(a, movedGrip.x + 10, movedGrip.y + 10, view.width - movedGrip.x - 15, 150);
+      await move(a, movedGrip.x + movedGrip.width / 2, movedGrip.y + movedGrip.height / 2, view.width - movedGrip.x - 15, 150);
       await narrowViewport(280, 600);
       await checkCollapse();
+      await button(hostA, '收起工具栏').click();
+      const narrowCompact = await compact.boundingBox();
+      const narrowGrip = await toolbarGrip.boundingBox();
+      await move(a, narrowGrip.x + narrowGrip.width / 2, narrowGrip.y + narrowGrip.height / 2, 100, 0);
+      assert.ok((await compact.boundingBox()).x > narrowCompact.x + 70);
+      await note.click();
+      const narrowExpanded = await toolbar.boundingBox();
+      assert.ok(narrowExpanded.x + narrowExpanded.width <= 280);
       await cdp.send('Emulation.clearDeviceMetricsOverride');
 
       await b.bringToFront();
