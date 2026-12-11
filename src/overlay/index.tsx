@@ -1,7 +1,7 @@
 import { t } from '../shared/i18n';
 import magpie from '@magpie-ui/react/styles.css?inline';
 import { createRoot } from 'react-dom/client';
-import { App, type Panel } from './App';
+import { App } from './App';
 import { defaultTool, isTool, type Tool } from '../shared/tools';
 import { boundsOf, commentBounds, makeCanvas, hit } from './canvas';
 import layout from './overlay.css?inline';
@@ -44,6 +44,7 @@ function appendOverlay() {
 
 async function prepareCapture({ id, draft, zoom }: PrepareCapture) {
   const controller = new AbortController();
+  const { settings } = await chrome.storage.local.get('settings');
   await waitForPaint(controller.signal);
   if (requestCapture || draft.url !== location.href) throw new Error(t('exportRenderer'));
   checkPixelBytes(innerWidth * devicePixelRatio, innerHeight * devicePixelRatio);
@@ -72,7 +73,7 @@ async function prepareCapture({ id, draft, zoom }: PrepareCapture) {
     controller.signal.addEventListener('abort', () => surface.canvas.classList.remove('capture-ink'), { once: true });
     surface.resize();
     const annotations = resolveAnnotations(draft.items, page.capturedAt);
-    surface.paint(annotations);
+    surface.paint(annotations, readSettings(settings).annotationColor);
     const viewport = signature();
     const env = environment(surface.mode, zoom);
     function verifyViewport() {
@@ -152,14 +153,14 @@ function open(initialTool: Tool = defaultTool) {
   let status = '';
   let settings = defaults;
   let pendingSettings = 0;
-  let panel: Panel | null = null;
+  let settingsOpen = false;
 
   function refresh() {
     const selectedUrls = selection ?? defaultSelection();
     root.render(<App tool={tool} choose={choose} editing={editing} commentAnchor={commentAnchor} loadCommentHistory={loadCommentHistory} previewNote={previewNote} finishNote={finishNote} exit={exit}
       busy={busy || loading} status={status} settings={settings} updateSettings={updateSettings}
       tooltipContainer={content}
-      panel={panel} togglePanel={togglePanel} items={items} canUndo={history.canUndo} canRedo={history.canRedo}
+      settingsOpen={settingsOpen} toggleSettings={toggleSettings} items={items} canUndo={history.canUndo} canRedo={history.canRedo}
       undo={() => replay('undo')} redo={() => replay('redo')}
       sidebar={{
         open: sidebarOpen, editing: editing !== null, toggle: toggleSidebar, drafts, route, title: document.title || location.hostname, selected: selectedUrls, setSelected, setAllSelected,
@@ -170,7 +171,8 @@ function open(initialTool: Tool = defaultTool) {
 
   function toggleSidebar() {
     lastCanvasClick = undefined;
-    sidebarOpen = !sidebarOpen;
+    sidebarOpen = settingsOpen || !sidebarOpen;
+    settingsOpen = false;
     refresh();
   }
 
@@ -224,7 +226,7 @@ function open(initialTool: Tool = defaultTool) {
             : undefined;
         } else if (!repaint) return;
       }
-      surface.paint(items, drag ?? editing ?? undefined, hover, selected, first ? { first: first.anchor.rect, preview: pairPreview } : undefined);
+      surface.paint(items, settings.annotationColor, drag ?? editing ?? undefined, hover, selected, first ? { first: first.anchor.rect, preview: pairPreview } : undefined);
     });
   }
 
@@ -315,6 +317,7 @@ function open(initialTool: Tool = defaultTool) {
   function updateSettings(change: Partial<Settings>) {
     settings = { ...settings, ...change };
     refresh();
+    if (change.annotationColor) paint();
     try {
       const write = chrome.storage.local.set({ settings });
       pendingSettings++;
@@ -328,8 +331,8 @@ function open(initialTool: Tool = defaultTool) {
     }
   }
 
-  function togglePanel(name: typeof panel) {
-    panel = panel === name ? null : name;
+  function toggleSettings() {
+    settingsOpen = !settingsOpen;
     editing = null;
     refresh();
     paint();
@@ -337,7 +340,7 @@ function open(initialTool: Tool = defaultTool) {
 
   function resetInteraction() {
     lastCanvasClick = undefined;
-    panel = null;
+    settingsOpen = false;
     selected = undefined;
     editing = null;
     first = null;
@@ -512,7 +515,7 @@ function open(initialTool: Tool = defaultTool) {
   const clientPoint = (event: PointerEvent): Point => ({ x: event.clientX, y: event.clientY });
   const canvas = surface.canvas;
   window.addEventListener('pointerdown', event => {
-    if (tool === 'click' && panel && !event.composedPath().includes(host)) togglePanel(null);
+    if (tool === 'click' && settingsOpen && !event.composedPath().includes(host)) toggleSettings();
   }, { signal, capture: true });
   canvas.addEventListener('pointerdown', event => {
     lastCanvasClick = undefined;
@@ -522,9 +525,8 @@ function open(initialTool: Tool = defaultTool) {
       refresh();
       return;
     }
-    if (panel) {
-      panel = null;
-      refresh();
+    if (settingsOpen) {
+      toggleSettings();
       return;
     }
     event.preventDefault();
@@ -641,11 +643,9 @@ function open(initialTool: Tool = defaultTool) {
       event.preventDefault();
       lastCanvasClick = undefined;
       if (editing) finishNote(null);
-      else if (panel) {
-        if (panel === 'about' && shadow.activeElement?.closest('#annotoai-about')) {
-          shadow.querySelector<HTMLButtonElement>('.about-toggle')?.focus({ preventScroll: true });
-        }
-        togglePanel(null);
+      else if (settingsOpen) {
+        toggleSettings();
+        shadow.querySelector<HTMLButtonElement>('.toolbar-tab, .toolbar:not([hidden]) .settings-toggle')?.focus({ preventScroll: true });
       }
       else if (sidebarOpen) {
         toggleSidebar();
@@ -743,6 +743,7 @@ function open(initialTool: Tool = defaultTool) {
     if (changes.settings && pendingSettings === 0) {
       settings = readSettings(changes.settings.newValue);
       refresh();
+      paint();
     }
     if (Object.keys(changes).some(key => key.startsWith('draft:'))) void restore(route);
   };
@@ -750,7 +751,7 @@ function open(initialTool: Tool = defaultTool) {
   signal.addEventListener('abort', () => chrome.storage.local.onChanged.removeListener(settingsListener), { once: true });
   void chrome.storage.local.get('settings').then(({ settings: value }) => {
     settings = readSettings(value);
-    if (!signal.aborted) refresh();
+    if (!signal.aborted) { refresh(); paint(); }
   }, () => undefined);
   refresh();
   paint();

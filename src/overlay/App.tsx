@@ -1,16 +1,13 @@
 import { t } from '../shared/i18n';
-import { Button, Checkbox, Input, NativeSelect, Separator, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@magpie-ui/react';
-import { ArrowUpRight, ChevronDown, GripVertical, Info, List, Pointer, Redo2, Ruler, Settings2, Square, Type, Undo2, X } from 'lucide-react';
-import { useRef, useState, type ComponentProps, type PointerEvent } from 'react';
+import { Button, Separator, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@magpie-ui/react';
+import { ArrowUpRight, ChevronLeft, GripVertical, List, Pointer, Redo2, Ruler, Settings2, Square, Type, Undo2, X } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type ComponentProps, type PointerEvent } from 'react';
 
-import { homepage_url as repository, version } from '../../manifest.json';
 import logoLight from '../../assets/icons/light/idle.svg?inline';
-import logoDark from '../../assets/icons/dark/idle.svg?inline';
-import githubIcon from '../../assets/about/github.svg?inline';
-import issueIcon from '../../assets/about/issue.svg?inline';
 import type { Annotation, Comment, Point, Rect } from '../shared/annotations';
-import { actionOptions, actionTarget, type AfterCopy } from '../shared/after-copy';
 import { Sidebar, type SidebarProps } from './Sidebar';
+import { SidebarFrame } from './SidebarFrame';
+import { SettingsPanel } from './SettingsPanel';
 import { CommentEditor } from './CommentEditor';
 import type { Tool } from '../shared/tools';
 import type { Settings, ToolbarPosition } from '../shared/settings';
@@ -27,7 +24,6 @@ const tools = [
   { id: 'text', label: t('textTool'), icon: Type, tip: t('textTip') },
   { id: 'pair', label: t('pairTool'), icon: Ruler, tip: t('pairTip') },
 ] satisfies { id: Tool; label: string; icon: typeof Pointer | typeof NumberIcon; tip: string }[];
-export type Panel = 'settings' | 'about';
 
 type Props = {
   tool: Tool;
@@ -43,8 +39,8 @@ type Props = {
   sidebar: SidebarProps;
   settings: Settings;
   updateSettings: (change: Partial<Settings>) => void;
-  panel: Panel | null;
-  togglePanel: (name: Panel) => void;
+  settingsOpen: boolean;
+  toggleSettings: () => void;
   tooltipContainer: HTMLElement;
   items: Annotation[];
   canUndo: boolean;
@@ -84,13 +80,34 @@ function ToolbarButton({ tip, placement, ...buttonProps }: ToolbarButtonProps) {
 }
 
 export function App(props: Props) {
-  const { tool, choose, editing, finishNote, exit, busy, status, sidebar, settings, updateSettings, panel, togglePanel } = props;
-  const { afterCopy } = settings;
+  const { tool, choose, editing, finishNote, exit, busy, status, sidebar, settings, updateSettings, settingsOpen, toggleSettings } = props;
   const total = sidebar.drafts.reduce((count, draft) => count + draft.items.length, 0);
   const annotationCount = t('annotationList', props.items.length, total);
   const dock = useRef<HTMLDivElement>(null);
   const grab = useRef<{ pointerId: number; origin: Point; bounds: DOMRect } | null>(null);
   const [toolsOpen, setToolsOpen] = useState(true);
+  const focusToolbar = useRef(false);
+  useLayoutEffect(() => {
+    if (focusToolbar.current) {
+      focusToolbar.current = false;
+      dock.current?.querySelector<HTMLButtonElement>(toolsOpen ? '.toolbar-collapse' : '.toolbar-tab')?.focus({ preventScroll: true });
+    }
+  }, [toolsOpen]);
+
+  useLayoutEffect(() => {
+    const element = dock.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      props.tooltipContainer.style.setProperty('--dock-height', `${element.offsetHeight}px`);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [props.tooltipContainer]);
+
+  function toggleToolbar() {
+    focusToolbar.current = true;
+    setToolsOpen(!toolsOpen);
+  }
   const [dragPosition, setDragPosition] = useState<FloatingPosition | null>(null);
   const position = dragPosition ?? settings.toolbarPosition;
   const opensAbove = position.kind === 'floating' ? position.y >= 0.5 : position.kind === 'bottom';
@@ -110,19 +127,15 @@ export function App(props: Props) {
     return floatingAt(start.bounds, start.bounds.left + dx, start.bounds.top + dy);
   }
 
-  function setAction(action: string) {
-    const next: AfterCopy = action === 'tab' || action === 'scheme' || action === 'shortcuts'
-      ? { action, target: '' } : { action: 'none' };
-    updateSettings({ afterCopy: next });
-  }
   return <>
-  <Sidebar {...sidebar} busy={busy} />
   <div ref={dock} className="dock" data-position={position.kind} data-panels={opensAbove ? 'above' : 'below'} style={floatingStyle}>
-    {!toolsOpen && <div className="toolbar">
-      <Button size="sm" variant="ghost" onClick={() => setToolsOpen(true)}>{t('showToolbar')}</Button>
-    </div>}
+    {!toolsOpen && <button type="button" className="toolbar-tab" aria-label={t('showToolbar')} onClick={toggleToolbar}>
+      <img src={logoLight} width={24} height={24} alt="" />AnnoToAI
+    </button>}
     <TooltipProvider delayDuration={350} disableHoverableContent>
       <div className="toolbar" role="toolbar" aria-label={t('toolbar')} hidden={!toolsOpen}>
+        <ToolbarButton placement={tipPlacement} className="toolbar-collapse" variant="ghost" size="icon" aria-label={t('hideToolbar')}
+          tip={t('hideToolbar')} onClick={toggleToolbar}><ChevronLeft size={16} /></ToolbarButton>
         <ToolbarButton placement={tipPlacement} className="dock-grip" variant="ghost" size="icon" aria-label={t('moveToolbar')} tip={t('moveToolbarTip')}
           onPointerDown={event => {
             if (!dock.current || event.button !== 0 || !event.isPrimary) return;
@@ -149,74 +162,30 @@ export function App(props: Props) {
         <ToolbarButton placement={tipPlacement} size="icon" variant="ghost" aria-label={t('redo')} tip={t('redoTip')} disabled={busy || !props.canRedo} onClick={props.redo}><Redo2 size={16} /></ToolbarButton>
         <Separator decorative orientation="vertical" />
         <ToolbarButton placement={tipPlacement} className="annotation-count" variant="secondary" size="icon" aria-label={annotationCount}
-          tip={annotationCount} aria-expanded={sidebar.open} onClick={sidebar.toggle}>
+          tip={annotationCount} aria-expanded={sidebar.open && !settingsOpen} onClick={sidebar.toggle}>
           <List size={16} /><span className="annotation-count-value" aria-hidden="true">{props.items.length}<span className="annotation-count-divider">｜</span><span className="annotation-count-total">{total}</span></span>
         </ToolbarButton>
         <Separator decorative orientation="vertical" />
         <div className="toolbar-end">
-          <ToolbarButton placement={tipPlacement} className="settings-toggle" variant="ghost" size="icon" aria-label={t('settings')} tip={panel === 'settings' ? t('closeSettings') : t('settingsTip')} aria-expanded={panel === 'settings'} onClick={() => togglePanel('settings')}><Settings2 size={18} /></ToolbarButton>
-          <ToolbarButton placement={tipPlacement} variant="ghost" size="icon" aria-label={t('hideToolbar')} tip={t('hideToolbar')}
-            onClick={() => setToolsOpen(false)}><ChevronDown size={16} /></ToolbarButton>
-          <ToolbarButton placement={tipPlacement} className="about-toggle" variant="ghost" size="icon" aria-label={t('about')}
-            tip={panel === 'about' ? t('closeAbout') : t('about')} aria-expanded={panel === 'about'}
-            aria-controls={panel === 'about' ? 'annotoai-about' : undefined} onClick={() => togglePanel('about')}><Info size={18} /></ToolbarButton>
-          {panel === 'about' && <section id="annotoai-about" className="panel about-panel" aria-label={t('about')}>
-            <header className="panel-heading">
-              <div className="about-brand">
-                <picture>
-                  <source media="(prefers-color-scheme: dark)" srcSet={logoDark} />
-                  <img src={logoLight} width={28} height={28} alt="" />
-                </picture>
-                <strong>AnnoToAI</strong>
-              </div>
-              <span className="about-version">v{version}</span>
-            </header>
-            <p className="about-slogan">{t('aboutTagline')}</p>
-            <p className="about-summary">{t('aboutSummary')}</p>
-            <div className="about-links">
-              <a href={repository} target="_blank" rel="noopener noreferrer" aria-label={t('github')} title={t('github')}><img src={githubIcon} width={16} height={16} alt="" /></a>
-              <a href={`${repository}/issues`} target="_blank" rel="noopener noreferrer" aria-label={t('reportIssue')} title={t('reportIssue')}><img src={issueIcon} width={16} height={16} alt="" /></a>
-            </div>
-          </section>}
+          <ToolbarButton placement={tipPlacement} className="settings-toggle" variant="ghost" size="icon" aria-label={t('settings')}
+            tip={settingsOpen ? t('closeSettings') : t('settingsTip')} aria-expanded={settingsOpen} onClick={toggleSettings}><Settings2 size={18} /></ToolbarButton>
           <ToolbarButton placement={tipPlacement} variant="ghost" size="icon" aria-label={t('exit')} tip={t('exitTip')} onClick={exit}><X size={18} /></ToolbarButton>
         </div>
       </div>
     </TooltipProvider>
     <div className="dock-panels">
       {status && <div className="status" role="status">{status}</div>}
-      {toolsOpen && panel === 'settings' && <section className="panel" aria-label={t('settings')}>
-        <label htmlFor="toolbar-position">{t('position')}</label>
-        <NativeSelect id="toolbar-position" value={settings.toolbarPosition.kind} onChange={event => {
-          const kind = event.target.value;
-          if (kind === 'top' || kind === 'bottom') updateSettings({ toolbarPosition: { kind } });
-          else updateSettings({ toolbarPosition: { kind: 'floating', x: 0.5, y: opensAbove ? 1 : 0 } });
-        }}>
-          <option value="bottom">{t('bottom')}</option>
-          <option value="top">{t('top')}</option>
-          <option value="floating">{t('floating')}</option>
-        </NativeSelect>
-        <strong id="save-format-label" className="settings-row">{t('saveFormat')}</strong>
-        <div className="save-format" role="radiogroup" aria-labelledby="save-format-label">
-          <label><input type="radio" name="save-format" checked={settings.format === 'files'} onChange={() => updateSettings({ format: 'files' })} />{t('looseFiles')}</label>
-          <label><input type="radio" name="save-format" checked={settings.format === 'zip'} onChange={() => updateSettings({ format: 'zip' })} />ZIP</label>
-        </div>
-        <label className="settings-row"><Checkbox checked={settings.copyPath}
-          onCheckedChange={checked => updateSettings({ copyPath: checked === true })} /> {t('copyPathSetting')}</label>
-        <label className="settings-row" htmlFor="after-copy">{t('afterCopy')}</label>
-        <NativeSelect id="after-copy" value={afterCopy.action} onChange={event => setAction(event.target.value)}>
-          {Object.entries(actionOptions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </NativeSelect>
-        {afterCopy.action !== 'none' && <>
-          <label className="settings-row" htmlFor="action-target">
-            {afterCopy.action === 'tab' ? t('tabTarget') : afterCopy.action === 'scheme' ? t('schemeTarget') : t('shortcutTarget')}
-          </label>
-          <Input id="action-target" type="text" value={afterCopy.target}
-            onChange={event => updateSettings({ afterCopy: { action: afterCopy.action, target: event.target.value } })} />
-          {!actionTarget(afterCopy) && afterCopy.target && <p>{t('invalidTarget')}</p>}
-        </>}
-      </section>}
     </div>
   </div>
+  <SidebarFrame hidden={!sidebar.open && !settingsOpen} settingsOpen={settingsOpen}
+    layout={settings.sidebarLayout} save={sidebarLayout => updateSettings({ sidebarLayout })}>
+    <Sidebar {...sidebar} open={sidebar.open && !settingsOpen} busy={busy} />
+    {settingsOpen && <SettingsPanel settings={settings} updateSettings={updateSettings}
+      close={() => {
+        toggleSettings();
+        dock.current?.querySelector<HTMLButtonElement>(toolsOpen ? '.settings-toggle' : '.toolbar-tab')?.focus({ preventScroll: true });
+      }} />}
+  </SidebarFrame>
   {editing && <CommentEditor key={editing.id} comment={editing} anchor={props.commentAnchor} container={props.tooltipContainer}
     loadHistory={props.loadCommentHistory} preview={props.previewNote} finish={finishNote} />}
   </>;

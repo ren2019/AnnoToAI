@@ -4,7 +4,7 @@ import { bounds, contains, isNote, noteLabelRect, numbered, shift, type Annotati
 import { drawFirst, drawPair, pairBounds, pairLabel, pairTitle } from './pair-ink';
 import { maxPixelBytes } from '../shared/capture';
 
-export const color = '#e8404a';
+import { defaults } from '../shared/settings';
 
 export function canvasMode(width: number, height: number, dpr: number) {
   return height > 20000 || width > 20000 || width * height * dpr ** 2 * 4 > maxPixelBytes ? 'viewport' : 'document';
@@ -58,22 +58,27 @@ export function label(ctx: CanvasRenderingContext2D, at: Point, text: string, nu
   const w = labelWidth(ctx, text, number);
   const badge = numberWidth(ctx, number);
   const top = at.y - labelHeight / 2;
-  ctx.fillStyle = '#a51f32';
+  const ink = ctx.strokeStyle === defaults.annotationColor ? '#a51f32' : ctx.strokeStyle;
+  const rgb = Number.parseInt(String(ink).slice(1), 16);
+  const luminance = (channel: number) => channel <= 10 ? channel / 3294.6 : ((channel / 255 + 0.055) / 1.055) ** 2.4;
+  const brightness = luminance(rgb >> 16) * 0.2126 + luminance((rgb >> 8) & 255) * 0.7152 + luminance(rgb & 255) * 0.0722;
+  const textColor = brightness > 0.179 ? '#000' : '#fff';
+  ctx.fillStyle = ink;
   ctx.beginPath();
   ctx.roundRect(at.x, top, w, labelHeight, 6);
   ctx.fill();
   ctx.textBaseline = 'middle';
   if (number !== undefined) {
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = textColor;
     ctx.beginPath();
     ctx.roundRect(at.x + 3, top + 3, badge - 6, labelHeight - 6, 4);
     ctx.fill();
-    ctx.fillStyle = '#a51f32';
+    ctx.fillStyle = ink;
     ctx.textAlign = 'center';
     ctx.fillText(String(number), at.x + badge / 2, at.y);
   }
   if (text) {
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = textColor;
     ctx.font = labelFont;
     ctx.textAlign = 'left';
     const width = w - badge - 2 * labelPad;
@@ -180,7 +185,7 @@ export function makeCanvas(shadow: ShadowRoot) {
     canvas.dataset.mode = mode;
   }
 
-  function paint(items: Annotation[], preview?: Annotation, hover?: Rect, selected?: string, relationship?: { first: Rect; preview?: Pair }) {
+  function paint(items: Annotation[], color: string, preview?: Annotation, hover?: Rect, selected?: string, relationship?: { first: Rect; preview?: Pair }) {
     ctx.resetTransform();
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(canvas.width / size.width, 0, 0, canvas.height / size.height, 0, 0);
@@ -221,8 +226,11 @@ export function makeCanvas(shadow: ShadowRoot) {
     if (relationship?.preview) drawPair(ctx, relationship.preview, undefined, true);
     else if (relationship) drawFirst(ctx, relationship.first);
     if (hover) {
-      ctx.fillStyle = 'rgb(232 64 74 / 13%)';
+      ctx.save();
+      ctx.globalAlpha = 0.13;
+      ctx.fillStyle = color;
       ctx.fillRect(hover.x, hover.y, hover.w, hover.h);
+      ctx.restore();
       outline(ctx, hover);
     }
   }

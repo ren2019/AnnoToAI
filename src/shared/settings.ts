@@ -1,3 +1,4 @@
+import type { Rect } from './annotations.ts';
 import { readAction, type AfterCopy } from './after-copy.ts';
 
 export type ToolbarPosition = { kind: 'top' | 'bottom' } | { kind: 'floating'; x: number; y: number };
@@ -7,10 +8,13 @@ export type Settings = {
   copyPath: boolean;
   afterCopy: AfterCopy;
   toolbarPosition: ToolbarPosition;
+  sidebarLayout: Rect | null;
+  annotationColor: string;
 };
 
 export const defaults: Settings = {
   format: 'files', copyPath: false, afterCopy: { action: 'none' }, toolbarPosition: { kind: 'bottom' },
+  sidebarLayout: null, annotationColor: '#e8404a',
 };
 
 function readToolbarPosition(value: unknown): ToolbarPosition {
@@ -25,6 +29,14 @@ function readToolbarPosition(value: unknown): ToolbarPosition {
   return defaults.toolbarPosition;
 }
 
+function readSidebarLayout(value: unknown): Rect | null {
+  if (!value || typeof value !== 'object' || !('x' in value && 'y' in value && 'w' in value && 'h' in value)) return null;
+  const { x, y, w, h } = value;
+  if (typeof x !== 'number' || typeof y !== 'number' || typeof w !== 'number' || typeof h !== 'number' ||
+      ![x, y, w, h].every(Number.isFinite) || x < 0 || y < 0 || w <= 0 || h <= 0) return null;
+  return { x, y, w, h };
+}
+
 export function readSettings(value: unknown): Settings {
   if (!value || typeof value !== 'object') return defaults;
   return {
@@ -32,5 +44,8 @@ export function readSettings(value: unknown): Settings {
     copyPath: 'copyPath' in value && value.copyPath === true,
     afterCopy: 'afterCopy' in value ? readAction(value.afterCopy) : defaults.afterCopy,
     toolbarPosition: 'toolbarPosition' in value ? readToolbarPosition(value.toolbarPosition) : defaults.toolbarPosition,
+    sidebarLayout: 'sidebarLayout' in value ? readSidebarLayout(value.sidebarLayout) : null,
+    annotationColor: 'annotationColor' in value && typeof value.annotationColor === 'string' && /^#[0-9a-f]{6}$/i.test(value.annotationColor)
+      ? value.annotationColor.toLowerCase() : defaults.annotationColor,
   };
 }
