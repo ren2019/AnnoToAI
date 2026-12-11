@@ -1,6 +1,6 @@
 import { t } from '../shared/i18n';
 import { Button, Separator, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@magpie-ui/react';
-import { ArrowUpRight, GripVertical, List, Nut, Pointer, Redo2, Ruler, Square, Type, Undo2, X } from 'lucide-react';
+import { ArrowUpRight, GripVertical, List, Pointer, Redo2, Ruler, Settings as SettingsIcon, Square, Type, Undo2, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ComponentProps, type PointerEvent } from 'react';
 
 import logoLight from '../../assets/icons/light/idle.svg?inline';
@@ -207,7 +207,7 @@ export function App(props: Props) {
           <Separator decorative orientation="vertical" />
           <div className="toolbar-end">
             <ToolbarButton placement={tipPlacement} className="settings-toggle" variant="ghost" size="icon" aria-label={t('settings')}
-              tip={settingsOpen ? t('closeSettings') : t('settingsTip')} aria-expanded={settingsOpen} onClick={toggleSettings}><Nut size={18} /></ToolbarButton>
+              tip={settingsOpen ? t('closeSettings') : t('settingsTip')} aria-expanded={settingsOpen} onClick={toggleSettings}><SettingsIcon size={18} /></ToolbarButton>
             <ToolbarButton placement={tipPlacement} variant="ghost" size="icon" aria-label={t('exit')} tip={t('exitTip')} onClick={exit}><X size={18} /></ToolbarButton>
           </div>
         </div>

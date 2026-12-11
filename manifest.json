@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AnnoToAI",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "__MSG_description__",
   "default_locale": "en",
   "homepage_url": "https://github.com/ren2019/AnnoToAI",
