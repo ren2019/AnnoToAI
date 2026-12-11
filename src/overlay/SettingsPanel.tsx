@@ -61,10 +61,14 @@ function SettingSelect({ id, value, options, onChange }: {
   useLayoutEffect(() => {
     if (!open) return;
     const body = list.current?.closest('.settings-body');
-    body?.addEventListener('scroll', hide);
+    const scrollTop = body?.scrollTop;
+    const dismissOnScroll = () => {
+      if (body?.scrollTop !== scrollTop) hide();
+    };
+    body?.addEventListener('scroll', dismissOnScroll);
     window.addEventListener('resize', hide);
     return () => {
-      body?.removeEventListener('scroll', hide);
+      body?.removeEventListener('scroll', dismissOnScroll);
       window.removeEventListener('resize', hide);
     };
   }, [open]);

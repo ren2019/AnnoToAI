@@ -1,6 +1,6 @@
 import { Button, Checkbox } from '@magpie-ui/react';
 import { ChevronRight, ClipboardCopy, Download, ExternalLink, Pencil, Trash2, X } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import { isComment, numbered, type Annotation, type Comment } from '../shared/annotations';
 import type { Draft, DraftDeletion } from '../shared/drafts';
 import { t } from '../shared/i18n';
@@ -59,26 +59,44 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
 
-  useLayoutEffect(() => {
+  const positionConfirmation = useCallback(() => {
     const panel = sidebar.current;
     const dialog = popup.current;
     const button = trigger.current;
-    if (!confirmation || !panel || !dialog || !button) return;
-    const position = () => {
-      const { top, height } = panel.getBoundingClientRect();
-      const anchor = button.getBoundingClientRect();
-      const below = anchor.bottom - top + 4;
-      const above = anchor.top - top - dialog.offsetHeight - 4;
-      const preferred = below + dialog.offsetHeight <= height - 8 ? below : above;
-      dialog.style.top = `${Math.max(8, Math.min(preferred, height - dialog.offsetHeight - 8))}px`;
-    };
-    position();
-    dialog.querySelector('button')?.focus({ preventScroll: true });
-    const observer = new ResizeObserver(position);
+    if (!confirmation || !panel || !dialog) return;
+    if (!button?.isConnected) {
+      setConfirmation(undefined);
+      return;
+    }
+    const anchor = button.getBoundingClientRect();
+    const viewport = scrolling.current?.getBoundingClientRect();
+    if (confirmation.singlePage && viewport && (anchor.bottom <= viewport.top || anchor.top >= viewport.bottom)) {
+      setConfirmation(undefined);
+      return;
+    }
+    const { top, height } = panel.getBoundingClientRect();
+    const below = anchor.bottom - top + 4;
+    const above = anchor.top - top - dialog.offsetHeight - 4;
+    const preferred = below + dialog.offsetHeight <= height - 8 ? below : above;
+    dialog.style.top = `${Math.max(8, Math.min(preferred, height - dialog.offsetHeight - 8))}px`;
+  }, [confirmation]);
+
+  useLayoutEffect(() => {
+    const panel = sidebar.current;
+    const dialog = popup.current;
+    if (!panel || !dialog) return;
+    positionConfirmation();
+    const observer = new ResizeObserver(positionConfirmation);
     observer.observe(panel);
     observer.observe(dialog);
+    if (scrolling.current) observer.observe(scrolling.current);
     return () => observer.disconnect();
+  }, [positionConfirmation, drafts, expanded, revealing, route]);
+
+  useLayoutEffect(() => {
+    if (confirmation) popup.current?.querySelector('button')?.focus({ preventScroll: true });
   }, [confirmation]);
+
   const selectedPages = drafts.filter(page => selected.has(page.url));
   const selectedCount = selectedPages.length;
   const allSelected = selectedCount > 0 && selectedCount === drafts.length;
@@ -109,7 +127,7 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
       <h2>{t('annotationSidebar')}</h2>
       <Button size="icon" variant="ghost" aria-label={t('closeList')} onClick={props.toggle}><X size={17} /></Button>
     </header>
-    <div ref={scrolling} className="sidebar-pages" onScroll={() => { if (confirmation?.singlePage) dismiss(); }}>
+    <div ref={scrolling} className="sidebar-pages" onScroll={positionConfirmation}>
       {pages.map(page => {
         const { url, items } = page;
         const name = page.title || url;

@@ -1988,6 +1988,31 @@ try {
         for (const title of ['Page B', 'Page C']) {
           assert.equal(await pageGroup(title).getByRole('button', { name: title, exact: true }).getAttribute('aria-expanded'), 'false');
         }
+        const trashB = sidebar.getByRole('button', { name: '清空该页标注：Page B', exact: true });
+        await trashB.click();
+        const confirmB = sidebar.getByRole('dialog', { name: '清空该页标注', exact: true });
+        const clearB = confirmB.getByRole('button', { name: '确认清空', exact: true });
+        await clearB.focus();
+        const beforeMove = await trashB.boundingBox();
+        const keyB = 'draft:' + scope[1];
+        const draftB = await worker.evaluate(async key => {
+          const draft = (await chrome.storage.local.get(key))[key];
+          await chrome.storage.local.set({ [key]: { ...draft, updatedAt: '9999-01-01T00:00:00.000Z' } });
+          return draft;
+        }, keyB);
+        const moved = await poll(async () => {
+          const box = await trashB.boundingBox();
+          return box.y !== beforeMove.y && box;
+        });
+        const dialog = await confirmB.boundingBox();
+        assert.ok(Math.min(Math.abs(dialog.y - moved.y - moved.height), Math.abs(moved.y - dialog.y - dialog.height)) <= 5);
+        assert.equal(await clearB.evaluate(node => node.getRootNode().activeElement === node), true);
+        await worker.evaluate(key => chrome.storage.local.remove(key), keyB);
+        await trashB.waitFor({ state: 'detached' });
+        await confirmB.waitFor({ state: 'hidden' });
+        await worker.evaluate(({ key, draft }) => chrome.storage.local.set({ [key]: draft }), { key: keyB, draft: draftB });
+        await countIs(1, 3);
+
         const selectAll = sidebar.getByRole('checkbox', { name: '全选页面' });
         await selectAll.click();
         await sidebar.getByText('已选 3 页', { exact: true }).waitFor();
