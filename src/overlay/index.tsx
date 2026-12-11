@@ -767,12 +767,9 @@ function respondTo<T>(task: Promise<T>, respond: (reply: Reply<T>) => void) {
 if (!Reflect.get(globalThis, initialized)) {
   Reflect.set(globalThis, initialized, true);
   chrome.runtime.onMessage.addListener((message, _sender, respond) => {
-    if (message?.type === 'toggle') {
-      if (close) close();
-      else open();
-      respond(!!close);
-    } else if (message?.type === 'activate') {
-      open(isTool(message.tool) ? message.tool : undefined);
+    if (message?.type === 'toggle' || message?.type === 'activate') {
+      if (message.type === 'toggle' && close) close();
+      else open(isTool(message.tool) ? message.tool : undefined);
       respond(!!close);
     } else if (message?.type === 'prepare-export-capture') {
       respondTo(prepareCapture(message), respond);

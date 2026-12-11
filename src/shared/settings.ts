@@ -1,5 +1,6 @@
 import type { Rect } from './annotations.ts';
 import { readAction, type AfterCopy } from './after-copy.ts';
+import { defaultTool, isDefaultTool, type DefaultTool } from './tools.ts';
 
 export type ToolbarPosition = { kind: 'top' | 'bottom' } | { kind: 'floating'; x: number; y: number };
 
@@ -10,11 +11,12 @@ export type Settings = {
   toolbarPosition: ToolbarPosition;
   sidebarLayout: Rect | null;
   annotationColor: string;
+  defaultTool: DefaultTool;
 };
 
 export const defaults: Settings = {
   format: 'files', copyPath: false, afterCopy: { action: 'none' }, toolbarPosition: { kind: 'bottom' },
-  sidebarLayout: null, annotationColor: '#e8404a',
+  sidebarLayout: null, annotationColor: '#e8404a', defaultTool,
 };
 
 function readToolbarPosition(value: unknown): ToolbarPosition {
@@ -47,5 +49,6 @@ export function readSettings(value: unknown): Settings {
     sidebarLayout: 'sidebarLayout' in value ? readSidebarLayout(value.sidebarLayout) : null,
     annotationColor: 'annotationColor' in value && typeof value.annotationColor === 'string' && /^#[0-9a-f]{6}$/i.test(value.annotationColor)
       ? value.annotationColor.toLowerCase() : defaults.annotationColor,
+    defaultTool: 'defaultTool' in value && isDefaultTool(value.defaultTool) ? value.defaultTool : defaults.defaultTool,
   };
 }

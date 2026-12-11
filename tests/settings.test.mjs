@@ -36,3 +36,13 @@ test('sidebar and annotation preferences restore without changing legacy setting
   }
   assert.equal(readSettings({ annotationColor: 'xyz' }).annotationColor, '#e8404a');
 });
+
+test('only supported default annotation tools are restored', () => {
+  assert.equal(readSettings({ format: 'zip' }).defaultTool, 'callout');
+  for (const tool of ['callout', 'click', 'text']) {
+    assert.equal(readSettings({ defaultTool: tool }).defaultTool, tool);
+  }
+  for (const tool of ['rect', 'arrow', 'pair', '', 1, null]) {
+    assert.equal(readSettings({ defaultTool: tool }).defaultTool, 'callout');
+  }
+});

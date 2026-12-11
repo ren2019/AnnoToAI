@@ -74,6 +74,7 @@ async function startChromium(windowed, installByFlag) {
     `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
     `--lang=${locale}`,
     `--ignore-certificate-errors-spki-list=${spki}`,
+    ...(native ? ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'] : []),
     '--disable-background-networking', '--disable-component-update', '--no-proxy-server',
     ...(!windowed ? ['--headless=new', '--force-device-scale-factor=2'] : []),
     ...(installByFlag ? [`--load-extension=${dist}`] : []),
@@ -174,6 +175,10 @@ try {
       const settings = button(english ? 'Settings' : '設定');
       await settings.click();
       await host.getByRole('combobox', { name: english ? 'Toolbar position' : '工具列位置' }).waitFor();
+      const defaultTool = host.getByRole('combobox', { name: english ? 'Default annotation tool' : '預設標註工具' });
+      assert.equal(await defaultTool.inputValue(), 'callout');
+      assert.deepEqual(await defaultTool.locator('option').allTextContents(),
+        english ? ['Numbered callout', 'Click', 'Text'] : ['編號', '點擊', '文字']);
       const aboutPanel = host.locator('details').filter({ hasText: english ? 'About AnnoToAI' : '關於 AnnoToAI' });
       await aboutPanel.locator('summary').click();
       await aboutPanel.getByText(english ? 'Show AI exactly where.' : '就這裡，標給 AI 看。').waitFor();
@@ -246,6 +251,72 @@ try {
       await nativeAction();
       await host.waitFor({ state: 'detached' });
       return commands.find(command => command.name === 'toggle').shortcut;
+    });
+    await check('default annotation tool applies to new sessions and survives navigation', async () => {
+      const button = name => host.getByRole('button', { name, exact: true });
+      const selected = name => host.getByRole('button', { name, exact: true, pressed: true }).waitFor();
+      const preference = host.getByRole('combobox', { name: '默认标注工具' });
+      const pickDefault = async value => {
+        await button('设置').click();
+        await preference.selectOption(value);
+        await poll(() => worker.evaluate(async expected =>
+          (await chrome.storage.local.get('settings')).settings.defaultTool === expected, value));
+        await pressEscape();
+      };
+      const openEditor = async name => {
+        const card = await page.locator('.card').first().boundingBox();
+        const input = editorFrame.getByRole('textbox', { name, exact: true });
+        await poll(async () => {
+          if (await input.isVisible()) return true;
+          await page.mouse.click(card.x + card.width / 2, card.y + card.height / 2);
+          return false;
+        });
+        await editorFrame.getByRole('button', { name: '取消', exact: true }).click();
+      };
+
+      await worker.evaluate(() => chrome.storage.local.set({ settings: { format: 'files' } }));
+      await page.goto(origin + '/tool-default');
+      await nativeAction();
+      await selected('编号');
+      await openEditor('评论（可选）');
+      await pickDefault('click');
+      await selected('编号');
+      await nativeAction();
+      await host.waitFor({ state: 'detached' });
+
+      await nativeShortcut();
+      await selected('点击');
+      await page.getByRole('button', { name: 'Host button' }).click();
+      await page.getByRole('button', { name: 'Clicked' }).waitFor();
+      await button('设置').click();
+      assert.equal(await preference.inputValue(), 'click');
+      await pressEscape();
+      await pickDefault('text');
+      await selected('点击');
+      await page.goto(origin + '/tool-default-navigation');
+      await selected('点击');
+      await pressEscape();
+      await host.waitFor({ state: 'detached' });
+
+      await page.goto(origin + '/tool-default-text');
+      await nativeAction();
+      await selected('文字');
+      await openEditor('评论');
+      await button('箭头').click();
+      await page.reload();
+      await selected('箭头');
+      await pressEscape();
+      await selected('编号');
+      await pickDefault('callout');
+      await pressEscape();
+      await host.waitFor({ state: 'detached' });
+
+      await nativeShortcut();
+      await selected('编号');
+      await openEditor('评论（可选）');
+      await nativeAction();
+      await host.waitFor({ state: 'detached' });
+      await worker.evaluate(() => chrome.storage.local.remove('settings'));
     });
     await stopChromium();
     context = await startChromium(false, false);
