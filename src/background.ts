@@ -1,6 +1,6 @@
 import { t } from './shared/i18n';
 import { afterCopy } from './shared/after-copy';
-import { commentHistoryKey, isReusableComment, recentComments } from './shared/comment-history';
+import { commentHistoryClearedKey, commentHistoryKey, isReusableComment, recentComments, type CommentHistory } from './shared/comment-history';
 import { deleteDraftAnnotations, isDraftWrite, saveDraft, type DraftDeletion } from './shared/drafts';
 import { readSettings } from './shared/settings';
 import type { Reply } from './shared/messages';
@@ -93,20 +93,21 @@ async function recoverExportNotice(tabId: number, documentId: string | undefined
   return notice.failure;
 }
 
-let historyWrite = Promise.resolve();
+let historyOperation: Promise<unknown> = Promise.resolve();
 
-async function readCommentHistory() {
-  const stored: unknown = (await chrome.storage.local.get(commentHistoryKey))[commentHistoryKey];
-  return Array.isArray(stored) ? recentComments(stored) : [];
+function inCommentHistory<T>(task: () => Promise<T>) {
+  const next = historyOperation.catch(() => undefined).then(task);
+  historyOperation = next;
+  return next;
 }
 
-function saveCommentHistory(comment: string) {
-  const next = historyWrite.catch(() => undefined).then(async () => {
-    const recent = recentComments([comment, ...await readCommentHistory()]);
-    await chrome.storage.local.set({ [commentHistoryKey]: recent });
-  });
-  historyWrite = next;
-  return next;
+async function readCommentHistory(): Promise<CommentHistory> {
+  const state = await chrome.storage.local.get([commentHistoryKey, commentHistoryClearedKey]);
+  const stored: unknown = state[commentHistoryKey];
+  return {
+    entries: Array.isArray(stored) ? recentComments(stored) : [],
+    cleared: state[commentHistoryClearedKey] === true,
+  };
 }
 
 function respondTo<T>(task: Promise<T>, respond: (reply: Reply<T>) => void) {
@@ -165,9 +166,18 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
   else if (message?.type === 'comment-history') {
     const value: unknown = message.comment;
-    if (value === undefined) respondTo(historyWrite.catch(() => undefined).then(readCommentHistory), respond);
-    else if (isReusableComment(value)) respondTo(saveCommentHistory(value), respond);
+    if (value === undefined) respondTo(inCommentHistory(readCommentHistory), respond);
+    else if (isReusableComment(value)) respondTo(inCommentHistory(async () => {
+      const { entries } = await readCommentHistory();
+      await chrome.storage.local.set({ [commentHistoryKey]: recentComments([value, ...entries]) });
+    }), respond);
     else return;
+  }
+  else if (message?.type === 'clear-comment-history') {
+    respondTo(inCommentHistory(() => chrome.storage.local.set({
+      [commentHistoryKey]: [],
+      [commentHistoryClearedKey]: true,
+    })), respond);
   }
   else if (message?.type === 'after-copy' && sender.tab) {
     const tab = sender.tab;
