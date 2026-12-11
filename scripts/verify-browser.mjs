@@ -192,7 +192,7 @@ try {
       await host.getByText(english ? 'Separate files saved' : '已另存散檔案', { exact: true }).waitFor();
       const [saved] = await readdir(resolve(downloads, 'AnnoToAI'));
       const text = await readFile(resolve(downloads, 'AnnoToAI', saved, 'changes.md'), 'utf8');
-      assert.ok(text.startsWith(english ? '# UI change request' : '# 介面改動請求'), text);
+      assert.equal(text.split('\n', 1)[0], english ? '# Web annotations' : '# 網頁標註');
       assert.match(text, /① Example note/);
       await page.screenshot({ path: resolve(out, 'toolbar-localized.png') });
       const about = await context.newPage();
@@ -527,6 +527,7 @@ try {
           const payload = await paste();
           assert.deepEqual(payload.map(item => item.type), ['text/plain']);
           const [{ text }] = payload;
+          assert.equal(text.split('\n', 1)[0], '# 网页标注');
           assert.match(text, /① Move the first card[\s\S]*选择器: .*nth-of-type\(1\)[\s\S]*② Free point/);
           assert.match(text, /Readable text/);
           assert.equal(await worker.evaluate(() => globalThis.copyCaptures), 0);
@@ -549,6 +550,8 @@ try {
         const [loose] = await readdir(base);
         const files = await readdir(resolve(base, loose));
         assert.deepEqual(files.sort(), ['changes.json', 'changes.md', 'shot.png']);
+        const text = await readFile(resolve(base, loose, 'changes.md'), 'utf8');
+        assert.equal(text.split('\n', 1)[0], '# 网页标注');
         const json = JSON.parse(await readFile(resolve(base, loose, 'changes.json'), 'utf8'));
         assert.equal(json.items[0].note, 'Move the first card');
         assert.equal(json.items[1].target, null);
@@ -818,6 +821,7 @@ try {
         const payload = await paste();
         assert.deepEqual(payload.map(item => item.type), ['text/plain']);
         const [{ text }] = payload;
+        assert.equal(text.split('\n', 1)[0], '# 网页标注（2 页）');
         assert.match(text, /① First page draft/);
         assert.match(text, /① Second page draft/);
         assert.doesNotMatch(text, /Unselected third draft|随附截图|其余页面的截图/);
@@ -1022,6 +1026,7 @@ try {
           const byTitle = new Map(metadata.pages.map(item => [item.page.title, item]));
           assert.deepEqual([...byTitle.keys()].sort(), ['Page A', 'Page B']);
           const text = (await bundle.read('changes.md')).toString();
+          assert.equal(text.split('\n', 1)[0], '# 网页标注（2 页）');
           assert.match(text, /First page draft/);
           assert.match(text, /Second page revised/);
           assert.doesNotMatch(text, /Unselected third draft/);
