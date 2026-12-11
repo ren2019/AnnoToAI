@@ -5,7 +5,7 @@ import { deleteDraftAnnotations, isDraftWrite, saveDraft, type DraftDeletion } f
 import { readSettings } from './shared/settings';
 import type { Reply } from './shared/messages';
 import { exportNoticeKey, isDraftSelection, isExportNotice } from './shared/export-session';
-import { defaultTool, isTool } from './shared/tools';
+import { defaultTool, isTool, type Tool } from './shared/tools';
 import { exportSelected } from './export-selected';
 import { clearToolbarCount, setToolbarCount, watchBrowserTheme } from './toolbar';
 
@@ -28,10 +28,7 @@ function inTab(id: number, task: () => Promise<void>) {
   return next;
 }
 
-async function switchOverlay(id: number, type: 'toggle' | 'activate') {
-  const key = 'tool:' + id;
-  const saved: unknown = type === 'activate' && (await chrome.storage.session.get(key))[key];
-  const tool = isTool(saved) ? saved : defaultTool;
+async function switchOverlay(id: number, type: 'toggle' | 'activate', tool: Tool) {
   try {
     return await chrome.tabs.sendMessage(id, { type, tool }, { frameId: 0 }) === true;
   } catch {
@@ -40,13 +37,22 @@ async function switchOverlay(id: number, type: 'toggle' | 'activate') {
   }
 }
 
+async function resumeOverlay(id: number) {
+  const key = 'tool:' + id;
+  const saved: unknown = (await chrome.storage.session.get(key))[key];
+  return switchOverlay(id, 'activate', isTool(saved) ? saved : defaultTool);
+}
+
 function toggle(tab: chrome.tabs.Tab) {
   const id = tab.id;
   if (id === undefined || !supported(tab.url)) return;
   inTab(id, async () => {
-    const active = await switchOverlay(id, 'toggle');
-    if (active) await chrome.storage.session.set({ [sessionKey(id)]: true });
-    else await chrome.storage.session.remove([sessionKey(id), 'tool:' + id]);
+    const { settings } = await chrome.storage.local.get('settings');
+    const tool = readSettings(settings).defaultTool;
+    const key = 'tool:' + id;
+    if (await switchOverlay(id, 'toggle', tool)) {
+      await chrome.storage.session.set({ [sessionKey(id)]: true, [key]: tool });
+    } else await chrome.storage.session.remove([sessionKey(id), key]);
   });
 }
 
@@ -59,7 +65,7 @@ chrome.tabs.onUpdated.addListener((id, info, tab) => {
   if (info.status !== 'complete' || !supported(tab.url)) return;
   inTab(id, async () => {
     const key = sessionKey(id);
-    if ((await chrome.storage.session.get(key))[key]) await switchOverlay(id, 'activate');
+    if ((await chrome.storage.session.get(key))[key]) await resumeOverlay(id);
   });
 });
 chrome.tabs.onRemoved.addListener(id => {
@@ -76,7 +82,7 @@ async function openPage(url: string, source: chrome.tabs.Tab) {
   await chrome.storage.session.set({ [sessionKey(id)]: true });
   await chrome.tabs.update(id, { active: true });
   await chrome.windows.update(target.windowId, { focused: true });
-  if ((await chrome.tabs.get(id)).status === 'complete') await switchOverlay(id, 'activate');
+  if ((await chrome.tabs.get(id)).status === 'complete') await resumeOverlay(id);
 }
 
 async function recoverExportNotice(tabId: number, documentId: string | undefined) {
