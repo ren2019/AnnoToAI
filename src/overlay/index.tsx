@@ -643,6 +643,7 @@ function open(initialTool: Tool = defaultTool) {
       paint();
     }
     if (event.key === 'Escape') {
+      if (settingsOpen && content.querySelector('.settings-select-list:popover-open')) return;
       event.preventDefault();
       lastCanvasClick = undefined;
       const popup = content.querySelector<HTMLDialogElement>('.sidebar-popover[open]');

@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Checkbox,
-  Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet, Input, NativeSelect,
+  Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet, Input,
 } from '@magpie-ui/react';
 import { X } from 'lucide-react';
 import { homepage_url as repository, version } from '../../manifest.json';
@@ -20,6 +20,82 @@ type Props = {
   updateSettings: (change: Partial<Settings>) => void;
   close: () => void;
 };
+
+function SettingSelect({ id, value, options, onChange }: {
+  id: string;
+  value: string;
+  options: Record<string, string>;
+  onChange: (value: string) => void;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(value);
+  const keys = Object.keys(options);
+  const listId = `${id}-options`;
+
+  function show(trigger: HTMLButtonElement) {
+    const popup = list.current;
+    if (!popup) return;
+    const bounds = trigger.getBoundingClientRect();
+    const below = innerHeight - bounds.bottom - 14;
+    const above = bounds.top - 14;
+    popup.style.left = `${bounds.left}px`;
+    popup.style.width = `${bounds.width}px`;
+    popup.style.top = `${bounds.bottom + 6}px`;
+    popup.style.bottom = 'auto';
+    popup.style.maxHeight = `${Math.max(below, above)}px`;
+    setActive(value);
+    popup.showPopover();
+    if (popup.offsetHeight > below && above > below) {
+      popup.style.top = 'auto';
+      popup.style.bottom = `${innerHeight - bounds.top + 6}px`;
+    }
+    setOpen(true);
+  }
+
+  function hide() {
+    list.current?.hidePopover();
+    setOpen(false);
+  }
+
+  function choose(key: string) {
+    hide();
+    if (key !== value) onChange(key);
+  }
+
+  return <>
+    <button type="button" className="mp-select-trigger" id={id} role="combobox" aria-labelledby={`${id}-label`}
+      aria-expanded={open} aria-controls={listId} aria-activedescendant={open ? `${listId}-${active}` : undefined}
+      onClick={event => { if (open) hide(); else show(event.currentTarget); }}
+      onBlur={hide}
+      onKeyDown={event => {
+        const { key } = event;
+        if (key === 'Escape' && open) {
+          hide();
+          event.preventDefault();
+        } else if ((key === 'Enter' || key === ' ') && open) {
+          event.preventDefault();
+          choose(active);
+        } else if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Home' || key === 'End') {
+          event.preventDefault();
+          if (!open) show(event.currentTarget);
+          const index = keys.indexOf(open ? active : value);
+          const next = key === 'Home' ? 0 : key === 'End' ? keys.length - 1
+            : Math.max(0, Math.min(keys.length - 1, index + (key === 'ArrowDown' ? 1 : -1)));
+          setActive(keys[next]);
+          list.current?.children[next]?.scrollIntoView({ block: 'nearest' });
+        }
+      }}><span>{options[value]}</span><span className="mp-chevron" aria-hidden="true" /></button>
+    <div ref={list} id={listId} className="mp-popover mp-select-content settings-select-list" popover="auto"
+      role="listbox" aria-labelledby={`${id}-label`} onToggle={event => setOpen(event.newState === 'open')}>
+      {Object.entries(options).map(([key, label]) => <div key={key} id={`${listId}-${key}`} className="mp-select-item"
+        role="option" aria-selected={key === value} data-highlighted={active === key ? '' : undefined}
+        onPointerMove={() => setActive(key)} onMouseDown={event => event.preventDefault()} onClick={() => choose(key)}>
+        {label}{key === value && <span className="mp-check" aria-hidden="true" />}
+      </div>)}
+    </div>
+  </>;
+}
 
 export function SettingsPanel({ settings, updateSettings, close }: Props) {
   const { afterCopy, toolbarPosition } = settings;
@@ -77,27 +153,19 @@ export function SettingsPanel({ settings, updateSettings, close }: Props) {
       <FieldSet className="settings-options">
         <FieldLegend>{t('appearanceSettings')}</FieldLegend>
         <Field>
-          <FieldLabel htmlFor="toolbar-position">{t('position')}</FieldLabel>
-          <NativeSelect id="toolbar-position" value={toolbarPosition.kind} onChange={event => {
-            const kind = event.target.value;
+          <FieldLabel id="toolbar-position-label" htmlFor="toolbar-position">{t('position')}</FieldLabel>
+          <SettingSelect id="toolbar-position" value={toolbarPosition.kind}
+            options={{ bottom: t('bottom'), top: t('top'), floating: t('floating') }} onChange={kind => {
             if (kind === 'top' || kind === 'bottom') updateSettings({ toolbarPosition: { kind } });
-            else updateSettings({ toolbarPosition: { kind: 'floating', x: 0.5, y: toolbarPosition.kind === 'bottom' ? 1 : 0 } });
-          }}>
-            <option value="bottom">{t('bottom')}</option>
-            <option value="top">{t('top')}</option>
-            <option value="floating">{t('floating')}</option>
-          </NativeSelect>
+            if (kind === 'floating') updateSettings({ toolbarPosition: { kind, x: 0.5, y: toolbarPosition.kind === 'bottom' ? 1 : 0 } });
+          }} />
         </Field>
         <Field>
-          <FieldLabel htmlFor="default-tool">{t('defaultTool')}</FieldLabel>
-          <NativeSelect id="default-tool" value={settings.defaultTool} onChange={event => {
-            const value = event.target.value;
+          <FieldLabel id="default-tool-label" htmlFor="default-tool">{t('defaultTool')}</FieldLabel>
+          <SettingSelect id="default-tool" value={settings.defaultTool}
+            options={{ callout: t('calloutTool'), click: t('clickTool'), text: t('textTool') }} onChange={value => {
             if (isDefaultTool(value)) updateSettings({ defaultTool: value });
-          }}>
-            <option value="callout">{t('calloutTool')}</option>
-            <option value="click">{t('clickTool')}</option>
-            <option value="text">{t('textTool')}</option>
-          </NativeSelect>
+          }} />
         </Field>
         <Field className="settings-color-field" orientation="horizontal">
           <FieldLabel htmlFor="annotation-color">{t('annotationColor')}</FieldLabel>
@@ -108,14 +176,11 @@ export function SettingsPanel({ settings, updateSettings, close }: Props) {
       <FieldSet className="settings-options">
         <FieldLegend>{t('exportSettings')}</FieldLegend>
         <Field>
-          <FieldLabel htmlFor="export-format">{t('saveFormat')}</FieldLabel>
-          <NativeSelect id="export-format" value={settings.format} onChange={event => {
-            const format = event.target.value;
+          <FieldLabel id="export-format-label" htmlFor="export-format">{t('saveFormat')}</FieldLabel>
+          <SettingSelect id="export-format" value={settings.format}
+            options={{ files: t('looseFiles'), zip: 'ZIP' }} onChange={format => {
             if (format === 'files' || format === 'zip') updateSettings({ format });
-          }}>
-            <option value="files">{t('looseFiles')}</option>
-            <option value="zip">ZIP</option>
-          </NativeSelect>
+          }} />
         </Field>
         <Field orientation="horizontal">
           <Checkbox id="copy-path-setting" checked={settings.copyPath}
@@ -123,10 +188,9 @@ export function SettingsPanel({ settings, updateSettings, close }: Props) {
           <FieldLabel htmlFor="copy-path-setting">{t('copyPathSetting')}</FieldLabel>
         </Field>
         <Field>
-          <FieldLabel htmlFor="after-copy">{t('afterCopy')}</FieldLabel>
-          <NativeSelect id="after-copy" value={afterCopy.action} onChange={event => setAction(event.target.value)}>
-            {Object.entries(actionOptions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </NativeSelect>
+          <FieldLabel id="after-copy-label" htmlFor="after-copy">{t('afterCopy')}</FieldLabel>
+          <SettingSelect id="after-copy" value={afterCopy.action}
+            options={actionOptions} onChange={setAction} />
         </Field>
         {afterCopy.action !== 'none' && <Field invalid={invalidTarget}>
           <FieldLabel htmlFor="action-target">

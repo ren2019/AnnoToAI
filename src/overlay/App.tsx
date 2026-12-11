@@ -1,6 +1,6 @@
 import { t } from '../shared/i18n';
 import { Button, Separator, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@magpie-ui/react';
-import { ArrowUpRight, GripVertical, List, Pointer, Redo2, Ruler, Settings2, Square, Type, Undo2, X } from 'lucide-react';
+import { ArrowUpRight, GripVertical, List, Nut, Pointer, Redo2, Ruler, Square, Type, Undo2, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ComponentProps, type PointerEvent } from 'react';
 
 import logoLight from '../../assets/icons/light/idle.svg?inline';
@@ -192,11 +192,14 @@ export function App(props: Props) {
         </div>
         <div className="toolbar-tools" inert={!toolsOpen}>
           {tools.map(({ id, label, icon: Icon, tip }) =>
-            <ToolbarButton placement={tipPlacement} key={id} variant="ghost" size="icon" aria-label={label} tip={tip} aria-pressed={tool === id}
-              onClick={() => choose(id)}><Icon size={18} /></ToolbarButton>)}
+            <div className="toolbar-tool" key={id}>
+              <ToolbarButton placement={tipPlacement} variant="ghost" size="icon" aria-label={label} tip={tip} aria-pressed={tool === id}
+                onClick={() => choose(id)}><Icon size={18} /></ToolbarButton>
+              {id === 'click' && <Separator decorative orientation="vertical" />}
+            </div>)}
+          <Separator decorative orientation="vertical" />
           <ToolbarButton placement={tipPlacement} size="icon" variant="ghost" aria-label={t('undo')} tip={t('undoTip')} disabled={busy || !props.canUndo} onClick={props.undo}><Undo2 size={16} /></ToolbarButton>
           <ToolbarButton placement={tipPlacement} size="icon" variant="ghost" aria-label={t('redo')} tip={t('redoTip')} disabled={busy || !props.canRedo} onClick={props.redo}><Redo2 size={16} /></ToolbarButton>
-          <Separator decorative orientation="vertical" />
           <ToolbarButton placement={tipPlacement} className="annotation-count" variant="secondary" size="icon" aria-label={annotationCount}
             tip={annotationCount} aria-expanded={sidebar.open && !settingsOpen} onClick={sidebar.toggle}>
             <List size={16} /><span className="annotation-count-value" aria-hidden="true">{props.items.length}<span className="annotation-count-divider">｜</span><span className="annotation-count-total">{total}</span></span>
@@ -204,7 +207,7 @@ export function App(props: Props) {
           <Separator decorative orientation="vertical" />
           <div className="toolbar-end">
             <ToolbarButton placement={tipPlacement} className="settings-toggle" variant="ghost" size="icon" aria-label={t('settings')}
-              tip={settingsOpen ? t('closeSettings') : t('settingsTip')} aria-expanded={settingsOpen} onClick={toggleSettings}><Settings2 size={18} /></ToolbarButton>
+              tip={settingsOpen ? t('closeSettings') : t('settingsTip')} aria-expanded={settingsOpen} onClick={toggleSettings}><Nut size={18} /></ToolbarButton>
             <ToolbarButton placement={tipPlacement} variant="ghost" size="icon" aria-label={t('exit')} tip={t('exitTip')} onClick={exit}><X size={18} /></ToolbarButton>
           </div>
         </div>

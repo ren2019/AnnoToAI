@@ -161,6 +161,12 @@ try {
   const editorFrame = host.frameLocator('.editor-frame');
   const annotationCount = host.getByRole('button', { name: /^标注清单 · / });
   const pressEscape = () => page.keyboard.press('Escape');
+  const chooseSetting = async (trigger, key) => {
+    const list = trigger.page().locator('#annotoai').locator('[id=' + JSON.stringify(await trigger.getAttribute('aria-controls')) + ']');
+    await trigger.click();
+    await list.locator('[id$=' + JSON.stringify('-' + key) + ']').click();
+    await list.waitFor({ state: 'hidden' });
+  };
   if (locale !== 'zh-CN') {
     await check('browser language localizes toolbar, editor, settings, export and about', async () => {
       const language = await worker.evaluate(() => chrome.i18n.getUILanguage());
@@ -176,9 +182,12 @@ try {
       await settings.click();
       await host.getByRole('combobox', { name: english ? 'Toolbar position' : '工具列位置' }).waitFor();
       const defaultTool = host.getByRole('combobox', { name: english ? 'Default annotation tool' : '預設標註工具' });
-      assert.equal(await defaultTool.inputValue(), 'callout');
-      assert.deepEqual(await defaultTool.locator('option').allTextContents(),
+      assert.equal(await defaultTool.innerText(), english ? 'Numbered callout' : '編號');
+      await defaultTool.click();
+      assert.deepEqual(await host.getByRole('option').allTextContents(),
         english ? ['Numbered callout', 'Click', 'Text'] : ['編號', '點擊', '文字']);
+      await pressEscape();
+      await poll(async () => await defaultTool.getAttribute('aria-expanded') === 'false');
       await button(english ? 'Clear comment history' : '清除評論歷史').click();
       await host.getByText(english ? 'Comment history cleared' : '評論歷史已清除', { exact: true }).waitFor();
       const aboutPanel = host.locator('.settings-about');
@@ -259,7 +268,7 @@ try {
       const preference = host.getByRole('combobox', { name: '默认标注工具' });
       const pickDefault = async value => {
         await button('设置').click();
-        await preference.selectOption(value);
+        await chooseSetting(preference, value);
         await poll(() => worker.evaluate(async expected =>
           (await chrome.storage.local.get('settings')).settings.defaultTool === expected, value));
         await pressEscape();
@@ -290,7 +299,7 @@ try {
       await page.getByRole('button', { name: 'Host button' }).click();
       await page.getByRole('button', { name: 'Clicked' }).waitFor();
       await button('设置').click();
-      assert.equal(await preference.inputValue(), 'click');
+      assert.equal(await preference.innerText(), '点击');
       await pressEscape();
       await pickDefault('text');
       await selected('点击');
@@ -444,7 +453,13 @@ try {
       await page.mouse.click(500, 400);
       await about.waitFor({ state: 'detached' });
       await settings.click();
-      await position.selectOption('top');
+      await position.press('ArrowDown');
+      await host.getByRole('option', { name: '页面顶部', exact: true }).waitFor();
+      await pressEscape();
+      await poll(async () => await position.getAttribute('aria-expanded') === 'false');
+      await position.press('ArrowDown');
+      await position.press('Enter');
+      assert.equal(await position.innerText(), '页面顶部');
       const cdp = await context.newCDPSession(page);
       try {
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 760, deviceScaleFactor: 2, mobile: false });
@@ -458,7 +473,7 @@ try {
         await cdp.send('Emulation.clearDeviceMetricsOverride');
         await cdp.detach();
       }
-      await position.selectOption('bottom');
+      await chooseSetting(position, 'bottom');
       const lightToolbar = await toolbar.evaluate(node => getComputedStyle(node).backgroundColor);
       const lightIcon = await currentIcon();
       await page.emulateMedia({ colorScheme: 'dark' });
@@ -532,20 +547,21 @@ try {
       node, node.querySelector('.sidebar-pages'), node.querySelector('.sidebar-footer'),
     ].map(element => ({ bounds: element.getBoundingClientRect().toJSON(), scroll: element.scrollTop })));
     const confirmClear = async title => {
-      const trigger = sidebar.getByRole('button', { name: '更多操作 ' + title, exact: true });
+      const trigger = sidebar.getByRole('button', { name: '清空该页标注：' + title, exact: true });
       await trigger.scrollIntoViewIfNeeded();
       const before = await sidebarGeometry();
       await trigger.click();
-      await button('清空该页标注').click();
       const dialog = host.getByRole('dialog', { name: '清空该页标注', exact: true });
       await dialog.waitFor();
+      const anchor = await trigger.boundingBox();
+      const box = await dialog.boundingBox();
+      assert.ok(Math.min(Math.abs(box.y - anchor.y - anchor.height), Math.abs(anchor.y - box.y - box.height)) <= 5);
       assert.deepEqual(await sidebarGeometry(), before);
       await pressEscape();
       await dialog.waitFor({ state: 'hidden' });
       assert.deepEqual(await sidebarGeometry(), before);
       assert.equal(await trigger.evaluate(node => node.getRootNode().activeElement === node), true);
       await trigger.click();
-      await button('清空该页标注').click();
       await dialog.getByRole('button', { name: '确认清空', exact: true }).click();
     };
     const move = async (selector, click = false) => {
@@ -666,7 +682,7 @@ try {
         assert.equal(json.items[1].target, null);
         const looseBytes = (await Promise.all(files.map(file => readFile(resolve(base, loose, file))))).reduce((sum, file) => sum + file.length, 0);
         await button('设置').click();
-        await host.getByRole('combobox', { name: '另存形态' }).selectOption('zip');
+        await chooseSetting(host.getByRole('combobox', { name: '另存形态' }), 'zip');
         await pressEscape();
         const zipStart = performance.now();
         await exportPages();
@@ -684,7 +700,7 @@ try {
         if (['04', '05', '06', '07'].includes(process.env.ANNOTOAI_STAGE)) await inject();
         else await button('设置').waitFor();
         await button('设置').click();
-        assert.equal(await host.getByRole('combobox', { name: '另存形态' }).inputValue(), 'zip');
+        assert.equal(await host.getByRole('combobox', { name: '另存形态' }).innerText(), 'ZIP');
         return { looseBytes, looseMs, zipBytes: (await readFile(zip)).length, zipMs };
       });
     }
@@ -950,7 +966,7 @@ try {
         await host.getByRole('checkbox', { name: '另存后复制路径' }).check();
         const paths = [];
         for (const [radio, suffix] of [['散文件', '/changes.json'], ['ZIP', '']]) {
-          await host.getByRole('combobox', { name: '另存形态' }).selectOption({ label: radio });
+          await chooseSetting(host.getByRole('combobox', { name: '另存形态' }), radio === 'ZIP' ? 'zip' : 'files');
           await pressEscape();
           await exportPages();
           await host.getByText('已复制绝对路径', { exact: false }).waitFor({ timeout: 12000 });
@@ -975,7 +991,7 @@ try {
         const pickAction = async (action, target, label) => {
           await page.bringToFront();
           await button('设置').click();
-          await settings.selectOption(action);
+          await chooseSetting(settings, action);
           if (label) await host.getByRole('textbox', { name: label }).fill(target);
           await pressEscape();
         };
@@ -1036,7 +1052,7 @@ try {
         await page.bringToFront();
         await inject();
         await button('设置').click();
-        await host.getByRole('combobox', { name: '另存形态' }).selectOption('files');
+        await chooseSetting(host.getByRole('combobox', { name: '另存形态' }), 'files');
         await pressEscape();
         await showSidebar();
         await choosePage('Page B').check();
@@ -1163,7 +1179,7 @@ try {
         assert.equal(active, page.url());
         await b.evaluate(() => { document.body.style.background = 'rgb(229, 214, 246)'; });
         await button('设置').click();
-        await host.getByRole('combobox', { name: '另存形态' }).selectOption('zip');
+        await chooseSetting(host.getByRole('combobox', { name: '另存形态' }), 'zip');
         await pressEscape();
         await showSidebar();
         assert.equal(await choosePage('Page B').isChecked(), true);
@@ -1303,7 +1319,7 @@ try {
         await note('125% anchored');
         await selectOnly('Responsive host');
         await button('设置').click();
-        await host.getByRole('combobox', { name: '另存形态' }).selectOption('zip');
+        await chooseSetting(host.getByRole('combobox', { name: '另存形态' }), 'zip');
         const pathSetting = host.getByRole('checkbox', { name: '另存后复制路径' });
         if (await pathSetting.isChecked()) await pathSetting.uncheck();
         await pressEscape();
@@ -1468,8 +1484,8 @@ try {
       await page.screenshot({ path: resolve(out, 'toolbar-bottom-list.png') });
 
       await button('设置').click();
-      assert.equal(await position.inputValue(), 'bottom');
-      await position.selectOption('top');
+      assert.equal(await position.innerText(), '页面底部');
+      await chooseSetting(position, 'top');
       await poll(async () => (await toolbar.boundingBox()).y === 16);
       if (await position.isVisible()) await button('设置').click();
       await showSidebar();
@@ -1496,9 +1512,9 @@ try {
       await page.keyboard.press('ArrowRight');
       await poll(async () => Math.abs((await toolbar.boundingBox()).x - (floating.x + 24)) <= 1);
       await button('设置').click();
-      assert.equal(await position.inputValue(), 'floating');
+      assert.equal(await position.innerText(), '自由摆放');
       await page.screenshot({ path: resolve(out, 'toolbar-floating-settings.png') });
-      await position.selectOption('bottom');
+      await chooseSetting(position, 'bottom');
       await button('退出标注').click();
       await host.waitFor({ state: 'detached' });
       assert.deepEqual(errors, []);
@@ -1521,6 +1537,23 @@ try {
         return { clientWidth, clientHeight, scrollWidth, scrollHeight };
       });
       const baseline = await viewport();
+      const cards = page.locator('.card');
+      await cards.first().evaluate(card => { card.style.width = '560px'; card.style.height = '220px'; });
+      const first = await cards.first().boundingBox();
+      const second = await cards.last().boundingBox();
+      const clickCard = box => page.mouse.click(box.x + 50, box.y + 30);
+      for (const name of ['编号', '文字', '关系']) {
+        await button(name).click();
+        await clickCard(first);
+        if (name === '关系') await clickCard(second);
+        await editor.waitFor();
+        const box = await editor.boundingBox();
+        for (const target of name === '关系' ? [first, second] : [first]) {
+          assert.ok(box.x >= target.x + target.width || box.x + box.width <= target.x
+            || box.y >= target.y + target.height || box.y + box.height <= target.y, name + ' editor covers the target');
+        }
+        await editorFrame.getByRole('button', { name: '取消', exact: true }).click();
+      }
 
       await button('编号').click();
       await openFree(230, 310);
@@ -1952,6 +1985,14 @@ try {
         await selectAll.click();
         await choosePage('Page B').uncheck();
         const beforeConfirm = await sidebarGeometry();
+        const footerButtons = sidebar.locator('.sidebar-export-actions button');
+        const buttonSizes = await footerButtons.evaluateAll(buttons => buttons.map(button => {
+          const { width, height } = button.getBoundingClientRect();
+          return [Math.round(width), Math.round(height), !!button.querySelector('svg')];
+        }));
+        assert.equal(buttonSizes.length, 3);
+        assert.ok(buttonSizes.every(([width, height, icon]) =>
+          width === buttonSizes[0][0] && height === buttonSizes[0][1] && icon));
         await button('删除所选标注').click();
         const confirmPartial = host.getByRole('dialog', { name: '删除所选标注', exact: true });
         await confirmPartial.getByText('清除这 2 个页面的 2 条标注？', { exact: true }).waitFor();
@@ -2175,7 +2216,7 @@ try {
       await sidebar.waitFor({ state: 'hidden' });
       await settings.waitFor();
       assert.ok(sameLayout(await frame.boundingBox(), { ...moved, width: 324 }));
-      await settings.getByRole('combobox', { name: '复制后动作' }).selectOption('tab');
+      await chooseSetting(settings.getByRole('combobox', { name: '复制后动作' }), 'tab');
       const target = settings.getByRole('textbox', { name: '标签页 URL 或匹配模式' });
       const address = 'https://example.com/workspace/annotations/*';
       await target.fill(address);
@@ -2210,7 +2251,7 @@ try {
       await closeList();
 
       await button(hostA, '设置').click();
-      await position.selectOption('top');
+      await chooseSetting(position, 'top');
       await closeSettings();
       await narrowViewport(356, 420);
       await showList(hostA);
@@ -2246,7 +2287,7 @@ try {
 
       for (const kind of ['bottom', 'top', 'floating']) {
         await button(hostA, '设置').click();
-        await position.selectOption(kind);
+        await chooseSetting(position, kind);
         await closeSettings();
         await settings.waitFor({ state: 'hidden' });
         await sidebar.waitFor({ state: 'hidden' });
@@ -2316,7 +2357,7 @@ try {
 
       await a.bringToFront();
       await button(hostA, '设置').click();
-      await position.selectOption('bottom');
+      await chooseSetting(position, 'bottom');
       await closeSettings();
       await showList(hostA);
       const corner = await frame.locator('.sidebar-resize.right').boundingBox();
