@@ -19,39 +19,47 @@ type Props = {
 const inset = 12;
 const gap = 8;
 
-function place(frame: HTMLIFrameElement, editor: HTMLFormElement, anchor: Rect, container: HTMLElement) {
+function place(frame: HTMLIFrameElement, editor: HTMLFormElement, anchor: Rect, targets: Rect[], container: HTMLElement) {
   const root = document.documentElement;
-  const sidebar = container.querySelector('.annotation-sidebar:not([hidden])')?.getBoundingClientRect();
   const toolbar = container.querySelector('.dock')?.getBoundingClientRect();
-  const sidebarLeft = sidebar ? sidebar.left - gap : root.clientWidth - inset;
-  const right = sidebarLeft - inset >= 240 ? sidebarLeft : root.clientWidth - inset;
+  const sidebar = container.querySelector('.sidebar-frame:not([hidden])')?.getBoundingClientRect();
+  const right = root.clientWidth - inset;
   const bottom = root.clientHeight - inset;
   frame.style.maxWidth = `${Math.max(0, right - inset)}px`;
   editor.style.maxHeight = `${Math.max(0, bottom - inset)}px`;
-  const { width, height } = editor.getBoundingClientRect();
-  frame.style.height = `${Math.ceil(height)}px`;
+  const size = editor.getBoundingClientRect();
+  const { width } = size;
+  const height = Math.ceil(size.height);
+  frame.style.height = `${height}px`;
   const clamp = (value: number, end: number) => Math.max(inset, Math.min(value, end));
-  const leftOfInk = anchor.x - scrollX;
-  const topOfInk = anchor.y - scrollY;
-  const rightOfInk = leftOfInk + anchor.w;
-  const bottomOfInk = topOfInk + anchor.h;
-  const candidates = [
-    { x: leftOfInk, y: bottomOfInk + gap },
-    { x: leftOfInk, y: topOfInk - gap - height },
-    { x: rightOfInk + gap, y: topOfInk },
-    { x: leftOfInk - gap - width, y: topOfInk },
+  const viewportRect = ({ x, y, w, h }: Rect) => ({ x: x - scrollX, y: y - scrollY, w, h });
+  const ink = viewportRect(anchor);
+  const elements = targets.map(viewportRect);
+  const obstacles = [ink, ...elements];
+  for (const rect of [toolbar, sidebar]) {
+    if (rect) obstacles.push({ x: rect.left, y: rect.top, w: rect.width, h: rect.height });
+  }
+  const xs = [ink.x, ...obstacles.flatMap(r => [r.x + r.w + gap, r.x - gap - width])];
+  const ys = [ink.y + ink.h + gap, ink.y - gap - height, ink.y,
+    ...obstacles.flatMap(r => [r.y + r.h + gap, r.y - gap - height])];
+  const preferred = [
+    { x: ink.x, y: ys[0] }, { x: ink.x, y: ys[1] },
+    { x: xs[1], y: ink.y }, { x: xs[2], y: ink.y },
   ];
-  const overlap = (x: number, y: number, left: number, top: number, right: number, bottom: number) =>
-    Math.max(0, Math.min(x + width, right) - Math.max(x, left))
-    * Math.max(0, Math.min(y + height, bottom) - Math.max(y, top));
-  const positions = candidates.map(({ x, y }) => {
+  const overlap = (left: number, top: number, rect: Rect) =>
+    Math.max(0, Math.min(left + width, rect.x + rect.w) - Math.max(left, rect.x))
+    * Math.max(0, Math.min(top + height, rect.y + rect.h) - Math.max(top, rect.y));
+  const positions = xs.flatMap(x => ys.map(y => {
     const left = clamp(x, right - width);
     const top = clamp(y, bottom - height);
-    const inkOverlap = overlap(left, top, leftOfInk, topOfInk, rightOfInk, bottomOfInk);
-    const toolbarOverlap = toolbar ? overlap(left, top, toolbar.left, toolbar.top, toolbar.right, toolbar.bottom) : 0;
-    return { left, top, score: inkOverlap + toolbarOverlap, distance: Math.abs(x - left) + Math.abs(y - top) };
-  });
-  const [position] = positions.sort((a, b) => a.score - b.score || a.distance - b.distance);
+    return {
+      left, top,
+      targetOverlap: elements.reduce((area, rect) => area + overlap(left, top, rect), 0),
+      overlap: obstacles.reduce((area, rect) => area + overlap(left, top, rect), 0),
+      distance: Math.min(...preferred.map(point => Math.abs(point.x - left) + Math.abs(point.y - top))),
+    };
+  }));
+  const [position] = positions.sort((a, b) => a.targetOverlap - b.targetOverlap || a.overlap - b.overlap || a.distance - b.distance);
   frame.style.left = `${position.left}px`;
   frame.style.top = `${position.top}px`;
 }
@@ -78,6 +86,7 @@ export function CommentEditor({ comment, container, anchor, loadHistory, preview
     const view = doc?.defaultView as (Window & typeof globalThis) | null | undefined;
     if (!doc || !view) return;
     doc.body.style.margin = '0';
+    doc.documentElement.style.overflow = 'hidden';
     doc.documentElement.lang = container.lang;
     const shadow = doc.body.attachShadow({ mode: 'open' });
     const style = new view.CSSStyleSheet();
@@ -97,8 +106,9 @@ export function CommentEditor({ comment, container, anchor, loadHistory, preview
 
   const reposition = useCallback(() => {
     const bounds = anchor();
-    if (frame.current && form.current && bounds) place(frame.current, form.current, bounds, container);
-  }, [anchor, container]);
+    const targets = comment.type === 'pair' ? [comment.a.rect, comment.b.rect] : comment.target ? [comment.target.rect] : [];
+    if (frame.current && form.current && bounds) place(frame.current, form.current, bounds, targets, container);
+  }, [anchor, comment, container]);
 
   useLayoutEffect(reposition);
   useLayoutEffect(() => {

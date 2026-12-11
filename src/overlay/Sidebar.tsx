@@ -1,6 +1,6 @@
 import { Button, Checkbox } from '@magpie-ui/react';
-import { ChevronRight, Ellipsis, ExternalLink, Pencil, X } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronRight, ClipboardCopy, Download, ExternalLink, Pencil, Trash2, X } from 'lucide-react';
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import { isComment, numbered, type Annotation, type Comment } from '../shared/annotations';
 import type { Draft, DraftDeletion } from '../shared/drafts';
 import { t } from '../shared/i18n';
@@ -30,9 +30,7 @@ export type SidebarProps = {
   copyPath?: () => void;
 };
 
-type PageAction =
-  | { kind: 'menu'; url: string; top: number }
-  | { kind: 'confirm'; pages: DraftDeletion[]; label: string; prompt: string; url?: string };
+type Confirmation = { pages: DraftDeletion[]; label: string; prompt: string; singlePage: boolean };
 
 export function Sidebar(props: SidebarProps & { busy: boolean }) {
   const { drafts, route, title, selected, busy } = props;
@@ -54,18 +52,51 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
     setExpanded(previous => new Map(previous).set(route, true));
     setHandledReveal(props.reveal);
   }, [revealing, route, props.reveal]);
-  const [action, setAction] = useState<PageAction>();
-  if (!props.open && action) setAction(undefined);
-  const confirmation = action?.kind === 'confirm' ? action : undefined;
-  const menuPage = action?.kind === 'menu' ? drafts.find(page => page.url === action.url) : undefined;
+  const [confirmation, setConfirmation] = useState<Confirmation>();
+  if (!props.open && confirmation) setConfirmation(undefined);
   const promptId = useId();
   const popup = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
 
+  const positionConfirmation = useCallback(() => {
+    const panel = sidebar.current;
+    const dialog = popup.current;
+    const button = trigger.current;
+    if (!confirmation || !panel || !dialog) return;
+    if (!button?.isConnected) {
+      setConfirmation(undefined);
+      return;
+    }
+    const anchor = button.getBoundingClientRect();
+    const viewport = scrolling.current?.getBoundingClientRect();
+    if (confirmation.singlePage && viewport && (anchor.bottom <= viewport.top || anchor.top >= viewport.bottom)) {
+      setConfirmation(undefined);
+      return;
+    }
+    const { top, height } = panel.getBoundingClientRect();
+    const below = anchor.bottom - top + 4;
+    const above = anchor.top - top - dialog.offsetHeight - 4;
+    const preferred = below + dialog.offsetHeight <= height - 8 ? below : above;
+    dialog.style.top = `${Math.max(8, Math.min(preferred, height - dialog.offsetHeight - 8))}px`;
+  }, [confirmation]);
+
   useLayoutEffect(() => {
-    if (action) popup.current?.querySelector('button')?.focus({ preventScroll: true });
-  }, [action]);
+    const panel = sidebar.current;
+    const dialog = popup.current;
+    if (!panel || !dialog) return;
+    positionConfirmation();
+    const observer = new ResizeObserver(positionConfirmation);
+    observer.observe(panel);
+    observer.observe(dialog);
+    if (scrolling.current) observer.observe(scrolling.current);
+    return () => observer.disconnect();
+  }, [positionConfirmation, drafts, expanded, revealing, route]);
+
+  useLayoutEffect(() => {
+    if (confirmation) popup.current?.querySelector('button')?.focus({ preventScroll: true });
+  }, [confirmation]);
+
   const selectedPages = drafts.filter(page => selected.has(page.url));
   const selectedCount = selectedPages.length;
   const allSelected = selectedCount > 0 && selectedCount === drafts.length;
@@ -74,17 +105,16 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
 
   function confirm(pages: Draft[], page?: Draft) {
     const count = pages.reduce((total, draft) => total + draft.items.length, 0);
-    setAction({
-      kind: 'confirm',
+    setConfirmation({
       pages: pages.map(draft => ({ url: draft.url, ids: draft.items.map(item => item.id) })),
       label: page ? t('clearPage') : deleteLabel,
       prompt: page ? t('confirmClearPage', page.title || page.url, count) : t('confirmDeleteSelected', pages.length, count),
-      url: page?.url,
+      singlePage: !!page,
     });
   }
 
   function dismiss() {
-    setAction(undefined);
+    setConfirmation(undefined);
     trigger.current?.focus({ preventScroll: true });
   }
 
@@ -97,7 +127,7 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
       <h2>{t('annotationSidebar')}</h2>
       <Button size="icon" variant="ghost" aria-label={t('closeList')} onClick={props.toggle}><X size={17} /></Button>
     </header>
-    <div ref={scrolling} className="sidebar-pages" onScroll={() => { if (action?.kind === 'menu') dismiss(); }}>
+    <div ref={scrolling} className="sidebar-pages" onScroll={positionConfirmation}>
       {pages.map(page => {
         const { url, items } = page;
         const name = page.title || url;
@@ -115,14 +145,12 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
             </Button>
             {current && <span className="sidebar-current">{t('currentPage')}</span>}
             <span className="sidebar-count" title={t('annotationCount', items.length)} aria-label={t('annotationCount', items.length)}>{items.length}</span>
-            {'revision' in page && <Button size="icon" variant="ghost" aria-label={t('pageActions', name)}
-              aria-expanded={action?.kind === 'menu' && action.url === url} disabled={busy}
+            {'revision' in page && <Button size="icon" variant="ghost" className="sidebar-delete" aria-label={t('clearPageNamed', name)}
+              title={t('clearPage')} aria-haspopup="dialog" disabled={busy || props.editing}
               onClick={event => {
-                if (action?.kind === 'menu' && action.url === url) return dismiss();
                 trigger.current = event.currentTarget;
-                const panelTop = sidebar.current?.getBoundingClientRect().top ?? 0;
-                setAction({ kind: 'menu', url, top: event.currentTarget.getBoundingClientRect().bottom - panelTop });
-              }}><Ellipsis size={16} /></Button>}
+                confirm([page], page);
+              }}><Trash2 size={16} aria-hidden="true" /></Button>}
           </div>
           {visible && <div className="sidebar-page-body">
             {!items.length && <p className="sidebar-empty">{t('emptyPage')}</p>}
@@ -159,34 +187,36 @@ export function Sidebar(props: SidebarProps & { busy: boolean }) {
         <span>{t('pagesSelected', selectedCount)}</span>
       </div>
       <div className="sidebar-export-actions">
-        <Button size="sm" variant="outline" disabled={busy || props.editing || !selectedCount} onClick={props.copy}>{t('copyText')}</Button>
-        <Button size="sm" disabled={busy || props.editing || !selectedCount} onClick={props.save}>{t('exportScreenshots')}</Button>
+        <Button size="sm" variant="outline" disabled={busy || props.editing || !selectedCount} onClick={props.copy}>
+          <ClipboardCopy size={16} aria-hidden="true" />{t('copyText')}
+        </Button>
+        <Button size="sm" aria-label={t('exportScreenshots')} title={t('exportScreenshots')}
+          disabled={busy || props.editing || !selectedCount} onClick={props.save}>
+          <Download size={16} aria-hidden="true" />{t('exportFooter')}
+        </Button>
+        <Button size="sm" variant="outline" className="sidebar-delete" aria-label={deleteLabel} title={deleteLabel} aria-haspopup="dialog"
+          disabled={busy || props.editing || !selectedCount} onClick={event => {
+            trigger.current = event.currentTarget;
+            confirm(selectedPages);
+          }}><Trash2 size={16} aria-hidden="true" />{t(allSelected ? 'clearAllFooter' : 'deleteFooter')}</Button>
       </div>
-      <Button size="sm" variant="outline" disabled={busy || props.editing || !selectedCount} onClick={event => {
-        trigger.current = event.currentTarget;
-        confirm(selectedPages);
-      }}>{deleteLabel}</Button>
       {props.status && <div className="sidebar-status" role="status">{props.status}
-        {props.copyPath && <Button size="sm" variant="outline" onClick={props.copyPath}>{t('copyPath')}</Button>}
+        {props.copyPath && <Button size="sm" variant="outline" onClick={props.copyPath}>
+          <ClipboardCopy size={14} aria-hidden="true" />{t('copyPath')}
+        </Button>}
       </div>}
     </footer>
-    {props.open && action && (confirmation || menuPage) && <dialog ref={popup} open className={confirmation ? 'sidebar-popover sidebar-confirm' : 'sidebar-popover sidebar-menu'}
-      style={action.kind === 'menu' ? { top: `min(${action.top}px, 100% - 48px)` } : undefined}
-      aria-label={confirmation?.label ?? t('pageActions', menuPage?.title || menuPage?.url || '')}
-      aria-describedby={confirmation ? promptId : undefined}
+    {props.open && confirmation && <dialog ref={popup} open className="sidebar-popover sidebar-confirm"
+      aria-label={confirmation.label} aria-describedby={promptId}
       onCancel={event => { event.preventDefault(); dismiss(); }}>
-      {menuPage && <Button size="sm" variant="ghost" disabled={busy || props.editing}
-        onClick={() => confirm([menuPage], menuPage)}>{t('clearPage')}</Button>}
-      {confirmation && <>
-        <p id={promptId}>{confirmation.prompt}</p>
-        <div className="sidebar-confirm-actions">
-          <Button size="sm" variant="outline" onClick={dismiss}>{t('cancel')}</Button>
-          <Button size="sm" variant="destructive" disabled={busy || props.editing} onClick={() => {
-            props.clear(confirmation.pages, confirmation.url !== undefined);
-            dismiss();
-          }}>{t('confirmClear')}</Button>
-        </div>
-      </>}
+      <p id={promptId}>{confirmation.prompt}</p>
+      <div className="sidebar-confirm-actions">
+        <Button size="sm" variant="outline" onClick={dismiss}>{t('cancel')}</Button>
+        <Button size="sm" variant="destructive" disabled={busy || props.editing} onClick={() => {
+          props.clear(confirmation.pages, confirmation.singlePage);
+          dismiss();
+        }}>{t('confirmClear')}</Button>
+      </div>
     </dialog>}
 
   </aside>;
