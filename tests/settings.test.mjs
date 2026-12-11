@@ -25,3 +25,14 @@ test('toolbar position restores a dock edge or a valid viewport-relative positio
     assert.deepEqual(readSettings({ toolbarPosition: { kind: 'floating', x, y: 0.5 } }).toolbarPosition, { kind: 'bottom' });
   }
 });
+
+test('sidebar and annotation preferences restore without changing legacy settings', () => {
+  const sidebarLayout = { x: 25, y: 65, w: 260, h: 410 };
+  assert.deepEqual(readSettings({ sidebarLayout, annotationColor: '#24EF86', format: 'zip' }), {
+    ...defaults, sidebarLayout, annotationColor: '#24ef86', format: 'zip',
+  });
+  for (const invalid of [null, {}, { ...sidebarLayout, w: 0 }, { ...sidebarLayout, x: -4 }, { ...sidebarLayout, h: Infinity }]) {
+    assert.equal(readSettings({ sidebarLayout: invalid }).sidebarLayout, null);
+  }
+  assert.equal(readSettings({ annotationColor: 'xyz' }).annotationColor, '#e8404a');
+});

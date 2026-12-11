@@ -42,8 +42,11 @@ export function pairBounds(item: Pair) {
 
 function drawAnchor(ctx: CanvasRenderingContext2D, rect: Rect, name: string, corner: 'left' | 'right', highlight = false) {
   if (highlight) {
-    ctx.fillStyle = 'rgb(232 64 74 / 17%)';
+    ctx.save();
+    ctx.globalAlpha = 0.17;
+    ctx.fillStyle = ctx.strokeStyle;
     ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+    ctx.restore();
   }
   outline(ctx, rect);
   const x = corner === 'left' ? rect.x : rect.x + rect.w - labelWidth(ctx, name);
