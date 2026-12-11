@@ -460,10 +460,27 @@ try {
       await position.press('ArrowDown');
       await position.press('Enter');
       assert.equal(await position.innerText(), '页面顶部');
+      const topOption = host.getByRole('option', { name: '页面顶部', exact: true });
+      await position.click();
+      await topOption.waitFor();
       const cdp = await context.newCDPSession(page);
       try {
-        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 760, deviceScaleFactor: 2, mobile: false });
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 420, deviceScaleFactor: 2, mobile: false });
         await page.waitForFunction(() => innerWidth === 360);
+        await topOption.waitFor({ state: 'hidden' });
+        assert.equal(await position.getAttribute('aria-expanded'), 'false');
+        await position.click();
+        await topOption.waitFor();
+        const body = settingsPanel.locator('.settings-body');
+        const scroll = await body.evaluate(node => {
+          const start = node.scrollTop;
+          node.scrollTop = node.scrollHeight;
+          return node.scrollTop - start;
+        });
+        assert.ok(scroll > 0);
+        await topOption.waitFor({ state: 'hidden' });
+        assert.equal(await position.getAttribute('aria-expanded'), 'false');
+        await body.evaluate(node => { node.scrollTop = 0; });
         await sourceLink.waitFor();
         const bounds = await settingsPanel.boundingBox();
         assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 360);

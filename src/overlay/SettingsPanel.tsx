@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import {
   Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Checkbox,
   Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet, Input,
@@ -57,6 +57,17 @@ function SettingSelect({ id, value, options, onChange }: {
     list.current?.hidePopover();
     setOpen(false);
   }
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const body = list.current?.closest('.settings-body');
+    body?.addEventListener('scroll', hide);
+    window.addEventListener('resize', hide);
+    return () => {
+      body?.removeEventListener('scroll', hide);
+      window.removeEventListener('resize', hide);
+    };
+  }, [open]);
 
   function choose(key: string) {
     hide();
