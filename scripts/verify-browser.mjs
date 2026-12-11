@@ -1782,6 +1782,7 @@ try {
       await page.goto(origin + '/a');
       await inject();
       const add = async (target, label, x = 140) => {
+        await target.bringToFront();
         const overlay = target.locator('#annotoai');
         const editor = overlay.frameLocator('.editor-frame');
         await overlay.getByRole('button', { name: '文字', exact: true }).click();
