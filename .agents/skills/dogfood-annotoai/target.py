@@ -193,17 +193,20 @@ def cleanup(keep):
     return outcome
 
 
-def deploy(candidate, ref, expected, reinstall):
+def deploy(candidate, ref, expected, reinstall, rollback=False):
     selected = build_identity(candidate)
     if selected != expected:
         raise ValueError("candidate bytes do not match locked identity")
     with open_history(STATE / "history.json", REPOSITORY, TARGET) as history, loopback() as fixture:
         prior, pending = history.baseline, history.pending
+        if rollback and (not history.previous or history.previous["identity"] != expected
+                         or history.previous["source_ref"] != ref):
+            raise ValueError("previous verified build changed")
         before = observe()
         observed = before["identity"]
         report = dict(target=TARGET, source=ref, selected=selected, baseline=prior,
                       before=before, replay=pending)
-        if ref == "refs/heads/main":
+        if ref == "refs/heads/main" and not rollback:
             running = tuple(map(int, before["runtime"]["version"].split(".")))
             incoming = tuple(map(int, read_json(candidate / "manifest.json")["version"].split(".")))
             if incoming < running:
@@ -306,6 +309,7 @@ def main():
     install.add_argument("commit")
     install.add_argument("sha256")
     install.add_argument("--reinstall", action="store_true")
+    install.add_argument("--rollback", action="store_true")
     args = parser.parse_args()
     try:
         if args.command == "inspect":
@@ -314,7 +318,7 @@ def main():
             result = prepare(args.source.resolve(), args.ref, args.commit)
         else:
             result = deploy(args.candidate, args.ref,
-                            {"commit": args.commit, "artifact_sha256": args.sha256}, args.reinstall)
+                            {"commit": args.commit, "artifact_sha256": args.sha256}, args.reinstall, args.rollback)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         result = {"result": "BLOCKED", "reason": describe(error)}
     print(json.dumps(result, ensure_ascii=False, indent=2))
