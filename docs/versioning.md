@@ -19,5 +19,5 @@
 ## 定版与发布
 
 1. 安装包内容发生变化时，在合入 `main` 前按该批改动的最高级别升一次版本，同步更新 [`package.json`](../package.json) 和 [`manifest.json`](../manifest.json)。只改仓库文档或测试且安装包内容相同时，沿用原版本。
-2. Ego 试用和 GitHub 公开发布共用源码中的数字版本。Ego 安装包用 `version_name` 记录构建提交并保留源码的数字版本。
+2. Ego 试用和 GitHub 公开发布共用源码中的数字版本。Ego 安装包在 `version_name` 中显示数字版本和提交号前 7 位，避免挤掉扩展名。关于页和交付校验使用 `build.json` 中的完整提交号。
 3. 从已验证的提交干净构建公开 ZIP。用源码版本打 `vMAJOR.MINOR.PATCH` 标签，随发布附上 `AnnoToAI-MAJOR.MINOR.PATCH.zip` 和对应的 `.zip.sha256` 校验文件。保留已公布的标签与文件，后续内容修订按规则升版。

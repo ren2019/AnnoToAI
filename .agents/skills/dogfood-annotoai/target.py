@@ -49,6 +49,8 @@ def fingerprint(path, *, ignore_build_label=False):
         if entry.is_symlink() or not (entry.is_dir() or entry.is_file()):
             raise ValueError(f"unsupported extension entry: {entry}")
         if entry.is_file():
+            if ignore_build_label and entry == path / "build.json":
+                continue
             digest.update(os.fsencode(entry.relative_to(path)) + b"\0")
             if ignore_build_label and entry == path / "manifest.json":
                 manifest = read_json(entry)
@@ -67,7 +69,18 @@ def build_identity(path):
     manifest = read_json(path / "manifest.json")
     version, label = manifest["version"], manifest.get("version_name", "")
     match = re.fullmatch(re.escape(version) + rf" \(git ({COMMIT})\)", label)
-    return {"commit": match[1], "artifact_sha256": fingerprint(path)} if match else None
+    if match:
+        commit = match[1]
+    elif re.fullmatch(re.escape(version) + r" \(git [0-9a-f]{7}\)", label):
+        build = read_json(path / "build.json")
+        if not isinstance(build, dict) or set(build) != {"commit"} or not isinstance(build["commit"], str):
+            raise ValueError("invalid build metadata")
+        commit = build["commit"]
+        if not re.fullmatch(COMMIT, commit) or label != f"{version} (git {commit[:7]})":
+            raise ValueError("build commit differs from version label")
+    else:
+        return None
+    return {"commit": commit, "artifact_sha256": fingerprint(path)}
 
 
 def prepare(source, ref, commit):
@@ -91,7 +104,8 @@ def prepare(source, ref, commit):
         raise ValueError("expected a Chromium-compatible three-part version")
     if ref.startswith("refs/tags/") and ref != f"refs/tags/v{version}":
         raise ValueError("tag must be v followed by the source version")
-    manifest["version_name"] = f"{version} (git {commit})"
+    manifest["version_name"] = f"{version} (git {commit[:7]})"
+    (dist / "build.json").write_text(json.dumps({"commit": commit}) + "\n")
     (dist / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False) + "\n")
     return {"source": ref, "version": version, **build_identity(dist)}
 

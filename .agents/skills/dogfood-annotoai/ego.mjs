@@ -62,13 +62,15 @@ try {
   }
   const runtime = await about.evaluate(async () => {
     const hashes = {};
-    for (const name of ["background.js", "content.js"]) {
+    const { version, version_name } = chrome.runtime.getManifest();
+    const resources = ["background.js", "content.js"];
+    if (/\(git [0-9a-f]{7}\)$/.test(version_name)) resources.push("build.json");
+    for (const name of resources) {
       const response = await fetch(chrome.runtime.getURL(name), { cache: "no-store" });
       if (!response.ok) throw Error("Cannot read loaded extension resource " + name);
       const bytes = await crypto.subtle.digest("SHA-256", await response.arrayBuffer());
       hashes[name] = Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, "0")).join("");
     }
-    const { version, version_name } = chrome.runtime.getManifest();
     return { id: chrome.runtime.id, version, label: version_name ?? "", hashes };
   });
   assert.equal(runtime.id, entry.id);

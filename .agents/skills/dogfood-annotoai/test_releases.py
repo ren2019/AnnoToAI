@@ -29,6 +29,29 @@ class Releases(unittest.TestCase):
         releases.publish(self.dist, ref, commit, identity["artifact_sha256"])
         return identity
 
+    def test_short_label_keeps_full_identity(self):
+        source = self.dist.parent
+        for name in ("manifest.json", "package.json"):
+            (source / name).write_text('{"version":"1.0.0"}')
+        (self.dist / "about.html").touch()
+        commit = "1234567" + "a" * 33
+        with patch.object(target, "git", side_effect=[commit, ""]):
+            prepared = target.prepare(source, "refs/heads/main", commit)
+        manifest = target.read_json(self.dist / "manifest.json")
+        self.assertEqual(manifest["version_name"], "1.0.0 (git 1234567)")
+        self.assertEqual(prepared["commit"], commit)
+        payload = target.fingerprint(self.dist, ignore_build_label=True)
+        metadata = self.dist / "build.json"
+        metadata.write_text(json.dumps({"commit": "1234567" + "b" * 33}))
+        self.assertNotEqual(target.build_identity(self.dist)["artifact_sha256"], prepared["artifact_sha256"])
+        self.assertEqual(target.fingerprint(self.dist, ignore_build_label=True), payload)
+        metadata.write_text(json.dumps({"commit": "f" * 40}))
+        with self.assertRaises(ValueError):
+            target.build_identity(self.dist)
+        metadata.unlink()
+        with self.assertRaises(FileNotFoundError):
+            target.build_identity(self.dist)
+
     def test_publication(self):
         first = self.build("a")
         self.build("a")
