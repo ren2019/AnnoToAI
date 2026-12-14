@@ -60,6 +60,10 @@ class History:
         return self._state["baseline"]
 
     @property
+    def previous(self):
+        return self._state.get("previous")
+
+    @property
     def pending(self):
         return tuple(self._state["pending"])
 
@@ -105,7 +109,8 @@ class History:
                 "comparison": comparison,
             }
         pending = [*self.pending, receipt] if receipt else list(self.pending)
-        self._save(baseline=baseline, pending=pending, initial_target=None)
+        previous = self.baseline if receipt and self.baseline else self.previous
+        self._save(baseline=baseline, previous=previous, pending=pending, initial_target=None)
         return receipt
 
     def confirm_report(self, receipt_id):
